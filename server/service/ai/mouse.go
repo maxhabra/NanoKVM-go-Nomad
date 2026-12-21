@@ -19,24 +19,18 @@ func absoluteCoordinate(value float64) uint16 {
 	return uint16(math.Round(0x7fff * value))
 }
 
-func buildAbsolutePointerReport(x uint16, y uint16, touching bool, secondary bool) []byte {
-	buttons := byte(0)
-	if touching {
-		buttons |= 1 << 0
-	}
-	if secondary {
-		buttons |= 1 << 1
-	}
+// Keep the calibrated HID coordinates intact when reusing a pointer position.
+func absolutePoint(x, y float64) [4]byte {
+	hx, hy := absoluteCoordinate(x), absoluteCoordinate(y)
+	return [4]byte{byte(hx), byte(hx >> 8), byte(hy), byte(hy >> 8)}
+}
 
-	return []byte{
-		hid.AbsoluteReportIDMouse,
-		buttons,
-		byte(x & 0xff),
-		byte((x >> 8) & 0xff),
-		byte(y & 0xff),
-		byte((y >> 8) & 0xff),
-		0, // wheel
+// A nil point selects a zero-motion relative report.
+func buildPointerReport(point *[4]byte, buttons byte, wheel int) []byte {
+	if point == nil {
+		return buildRelativeMouseReport(0, 0, buttons, wheel)
 	}
+	return []byte{hid.AbsoluteReportIDMouse, buttons, point[0], point[1], point[2], point[3], byte(int8(clampInt(wheel, -127, 127)))}
 }
 
 func buildRelativeMouseReport(deltaX int, deltaY int, buttons byte, wheel int) []byte {

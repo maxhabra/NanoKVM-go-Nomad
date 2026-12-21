@@ -128,6 +128,17 @@ memory/OCR calls keep their existing JSON text content and structured-result con
 
 ## Control and Media Tools
 
+**Mouse Jiggler** waits 60 seconds after the last successful keyboard or mouse
+report, then adds a random 0–30 seconds before a short nudge. Input from the web
+viewer and MCP counts. For MCP this includes `type_text`, `press_keys`,
+`move_mouse`, `click_mouse` and `scroll_mouse` when they send input.
+Screenshots, tool discovery, rejected actions and dropped reports leave the
+timer alone. The configured run deadline stays fixed.
+
+The Go+ tracks its own USB writes. It cannot read the host's idle counter or
+see input from a keyboard or mouse connected directly to the host. A screenshot
+can coincide with a nudge. Use an absolute click when targeting a known point.
+
 ### `type_text`
 
 Types text using the target keyboard layout saved on the NanoKVM. Select
@@ -261,34 +272,45 @@ Result:
 
 ### `click_mouse`
 
-Clicks a remote mouse button. It can optionally move to an absolute position
-before clicking.
+To click **at the current pointer**, omit `x`, `y` and `coordinateSpace`. You can
+omit `mode` or set it to `"relative"`.
+
+```json
+{"button":"left"}
+```
+
+With a relative mouse, a current-pointer click sends zero movement.
+On an absolute-only layout, position the pointer first with an absolute
+`move_mouse` or `click_mouse`. The server reuses that exact
+position only while it matches the last buttons-up mouse report. This check
+runs before each press, including both presses of a double-click. If the
+pointer moved, inspect the screen before giving the target again.
+
+To click **at a point**, explicitly set `"mode":"absolute"` and supply both
+coordinates. The example clicks 60% across and 40% down the full content area.
+
+```json
+{"button":"left","mode":"absolute","x":0.6,"y":0.4}
+```
+
+With the mode omitted, `{"button":"left","x":0.6,"y":0.4}` returns a tool error
+before any HID input. If a request times out or a multi-click stops partway
+through, inspect the screen before retrying.
 
 If the target is an iPhone, right-click once before the first click.
 
-Arguments:
-
-```json
-{
-  "button": "left",
-  "clicks": 1,
-  "mode": "absolute",
-  "x": 0.5,
-  "y": 0.5
-}
-```
-
-Fields:
-
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `button` | string | yes | `left`, `right`, `middle`, `back`, or `forward`. |
+| `button` | string | yes | `left` or `right`. Current-pointer clicks also support `middle`, `back` and `forward`. |
 | `clicks` | integer | no | Number of clicks. Defaults to `1`. Clamped to `1..5`. |
-| `mode` | string | no | `absolute` or `relative`. Defaults to `relative`. |
-| `x` | number | for absolute | Normalized horizontal position, `0.0..1.0`. |
-| `y` | number | for absolute | Normalized vertical position, `0.0..1.0`. |
+| `mode` | string | for a point | `absolute` for a point, `relative` (default) for the current pointer. |
+| `x` | number | absolute only | Normalized horizontal position, `0.0..1.0` inclusive. |
+| `y` | number | absolute only | Normalized vertical position, `0.0..1.0` inclusive. |
+| `coordinateSpace` | string | optional for absolute only | `content` (default) or `source`. See [coordinate mapping](#coordinate-space-and-portal-cropping) for crops. |
 
-Result:
+Zero is a valid coordinate. The server rejects blank button names, missing axes,
+`null`, coordinates outside the normalized range and unknown coordinate spaces.
+Success confirms dispatch. The target application may still ignore the click.
 
 ```json
 {
@@ -296,9 +318,44 @@ Result:
 }
 ```
 
+#### Verify clicks on a test screen
+
+Open [the standalone click test](../support/tools/mcp-click-test.html) on
+the controlled computer in a full-screen browser. It works offline with
+Memory Fabric disabled. Confirm the viewport fills the captured content area
+and the pointer can reach both targets. The labels give normalized viewport
+positions. The event log uses browser CSS pixels.
+
+1. Press **R** to reset, then **A**. Use `move_mouse` with
+   `{"mode":"absolute","x":0.2,"y":0.4}` and `click_mouse` with
+   `{"button":"left"}`. Check that A gets one click.
+2. Leave the pointer on A. Press **N** (expect no clicks). Send
+   `{"button":"left","x":0.6,"y":0.4}` to `click_mouse`. Expect
+   `isError: true` and unchanged down, up and click counters.
+3. Press **B** and repeat with `"mode":"absolute"` added. Check for one
+   down, one up and one click on B. Totals should be A = 1, B = 1,
+   unexpected = 0.
+4. Repeat the absolute click with the right button. Check for a single
+   right-button down, up and auxiliary click with no left-button event.
+   Press **S** to save the event log as JSON.
+
+For device-side evidence, start the [input router trace](input-router.md#debugging)
+before testing and check the AI session between the two valid clicks.
+There should be no pointer reports for the rejected call. Check for missing
+sequence numbers and dropped records before drawing conclusions from silence.
+
 ### `scroll_mouse`
 
-Scrolls the remote mouse wheel vertically.
+Scrolls vertically at the current pointer. If a relative mouse is available,
+the wheel report sends zero motion. On an absolute-only layout, first call
+`move_mouse` over the area you want to scroll, for example
+`{"mode":"absolute","x":0.6,"y":0.4}`. An absolute `click_mouse` also sets the
+position. You can scroll repeatedly while that position remains current.
+
+The server checks the last buttons-up position before each absolute wheel
+report. If the position is unknown or has changed, inspect the screen and
+position the pointer again. A large scroll can stop partway through, so check
+how far the page moved before retrying.
 
 Arguments:
 
@@ -312,7 +369,7 @@ Fields:
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `deltaY` | integer | yes | Vertical wheel movement. Sign depends on the target OS and UI. |
+| `deltaY` | integer | yes | Signed wheel steps. Direction depends on the target OS and UI. Zero sends no input. Each report carries up to 127 steps, with a limit of 1,024 reports per call. |
 
 Result:
 
@@ -598,7 +655,7 @@ curl -k -i -X POST \
   "$HOST/api/mcp"
 ```
 
-Left click:
+Left click at the current pointer:
 
 ```bash
 curl -k -i -X POST \

@@ -20,13 +20,16 @@ This repository contains the source and offline builds for the **Go+ running fir
 - **[Keyboard input](#keyboard-and-mcp).** Canadian Multilingual Standard now types curly quotes, `œ` and more accented letters directly. If a message still contains unsupported characters, Nomad lists all their Unicode values before sending any keys.
 - **Menu bar.** Click an icon for its everyday action and hover for secondary controls. Active icons show what is running. Screen brings view-only mode, cropping and EDID selection together.
 - **Activate on Connect.** Set up each browser to start audio playback, microphone sharing, webcam sharing or Mouse Jiggler independently when it connects.
-- **[Mouse Jiggler](#mouse-jiggler).** Set a timer down to the second, then pause and resume it from the menu bar. Movement adapts to whether someone is viewing the desktop.
+- **[Mouse Jiggler](#mouse-jiggler).** The idle interval increased from 30–60 to **60–90 seconds**. The Go+ now uses short nudges even when all viewers disconnect. You can set, pause and resume the timer from the menu bar.
+- **MCP mouse control.** [Clicks at the current pointer](docs/mcp-usage.md#click_mouse) and [scrolling](docs/mcp-usage.md#scroll_mouse) use the active USB mouse. With a single absolute mouse, position the pointer once with `move_mouse`. MCP can reuse that point as long as the pointer stays there.
 - **Display profiles.** Each of Sipeed’s five display modes now advertises a distinct monitor identity. The selected EDID supplies the name and timing together.
 - **USB device names.** Advanced settings let you name the webcam and USB configuration. The composite device, audio, storage and camera have updated defaults.
 - **Offline updates.** A single Nomad bundle installs the application and matching webcam-enabled kernel. The dashboard and update screen show the Nomad build.
 
 ## Bug Fixes
 
+- **MCP clicks.** `click_mouse` rejects coordinates unless you specify absolute mode and supply both `x` and `y`. Zero is valid on either axis. A right-click at a point now presses only the right button.
+- **Mouse Jiggler and MCP.** Successful keyboard or mouse input restarts the idle wait. Screenshots and rejected requests leave it unchanged.
 - **Windows device detection.** The five stock EDIDs shared one manufacturer and product ID. Nomad gives each profile its own monitor ID and model name for Windows to read. The webcam also advertises its own USB interface name. Windows can display a separately stored friendly name for that device. [How Windows chooses the display name](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/devpkey-name--device-instance-)
 - **Chrome viewer resizing.** Opening, closing or dragging Chrome’s side panel resizes the remote screen to fit the available width. The viewer previously mistook the width change for page zoom.
 - **Input with multiple viewers.** Switching the USB pointer layout briefly reconnects USB. Other open dashboards now pick up the new layout and resume sending input.
@@ -80,10 +83,9 @@ Use `h`, `m` and `s` in that order, or enter a duration as `HH:mm:ss`. A number 
 - **While off or paused.** A new or reloaded tab defaults to **8 hours** (`08:00:00`). Only the tab that paused the timer remembers the time left until you reload or close it.
 - **While running.** New viewers see the live countdown. **Activate on Connect** leaves an active timer alone. The Go+ keeps counting after you close the browser and preserves the deadline across reboots.
 
-| Desktop connection | Movement while idle |
-| --- | --- |
-| A viewer is connected, or the last viewer left less than five minutes ago | A short nudge after 30–60 seconds without KVM input. New input restarts the idle wait. |
-| All viewers have been away for at least five minutes | Smooth 5–8 second curves steer inward near estimated screen edges. Reconnecting interrupts a curve in progress. |
+While enabled, the Go+ waits **60 seconds** without keyboard or mouse input, then adds a random **0–30 seconds** before a short nudge. The same **60–90 second** interval applies with or without a viewer.
+
+A successful keyboard or mouse report from the web viewer or MCP restarts the idle wait. Taking a screenshot, connecting a viewer or reading status leaves it alone. The run still ends at its original deadline.
 
 ### Screen, cropping and EDID
 

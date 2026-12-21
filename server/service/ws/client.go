@@ -8,7 +8,6 @@ import (
 
 	"NanoKVM-Server/service/hid"
 	"NanoKVM-Server/service/inputrouter"
-	"NanoKVM-Server/service/vm/jiggler"
 
 	"github.com/gorilla/websocket"
 	log "github.com/sirupsen/logrus"
@@ -71,8 +70,6 @@ func (c *Client) Read() error {
 		case InputRouterEvent:
 			if err := inputrouter.GetRouter().RouteSession(c.inputSession, data[1:]); err != nil {
 				log.Debugf("input router rejected frame: %s", err)
-			} else {
-				jiggler.GetJiggler().Update()
 			}
 		case InputCaptureDebugEvent:
 			if !c.captureDebugEnabled.Load() {
@@ -166,7 +163,9 @@ func (c *Client) RouteLegacyKeyboard(report []byte) {
 		c.legacySequence,
 		uint32(time.Now().UnixMilli()),
 	)
-	c.finishLegacyRoute(err)
+	if err != nil {
+		log.Debugf("input router rejected legacy frame: %s", err)
+	}
 }
 
 func (c *Client) RouteLegacyPointer(report []byte) {
@@ -177,13 +176,7 @@ func (c *Client) RouteLegacyPointer(report []byte) {
 		c.legacySequence,
 		uint32(time.Now().UnixMilli()),
 	)
-	c.finishLegacyRoute(err)
-}
-
-func (c *Client) finishLegacyRoute(err error) {
 	if err != nil {
 		log.Debugf("input router rejected legacy frame: %s", err)
-		return
 	}
-	jiggler.GetJiggler().Update()
 }

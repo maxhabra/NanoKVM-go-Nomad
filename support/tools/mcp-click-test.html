@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nomad · MCP click test</title>
+<style>
+  * { box-sizing: border-box; }
+  :root {
+    font: clamp(13px, 1.7vmin, 20px)/1.4 system-ui, sans-serif;
+    color: #152841;
+    --a: #1956ca;
+    --b: #00775e;
+    --line: #d7e0e9;
+    --mono: ui-monospace, Consolas, monospace;
+  }
+  body {
+    margin: 0;
+    height: 100vh;
+    display: grid;
+    grid-template-columns: 80% 20%;
+    grid-template-rows: 65% 35%;
+    user-select: none;
+    overflow: hidden;
+    cursor: crosshair;
+  }
+  main {
+    background: radial-gradient(#cbd7e3 1px, transparent 1px) center / 2vmin 2vmin #f3f7fb;
+    padding: 3vmin;
+  }
+  header, .row { display: flex; align-items: center; justify-content: space-between; }
+  h1, h2 { margin: 0; }
+  h1 { font-size: 1.5rem; letter-spacing: -.04em; }
+  h2 { font-size: .85rem; text-transform: uppercase; letter-spacing: .1em; }
+  #viewport, .number, table { font-family: var(--mono); }
+  .target {
+    position: absolute;
+    top: 40vh;
+    transform: translate(-50%, -50%);
+    width: min(26vmin, 28vw);
+    aspect-ratio: 1;
+    display: grid;
+    place-items: center;
+    border: 3px solid;
+    background: white;
+    border-radius: 50%;
+    box-shadow: 0 0 0 .8vmin white, 0 .8vmin 2vmin #1a37581a;
+  }
+  [data-target="A"] { left: 20vw; color: var(--a); }
+  [data-target="B"] { left: 60vw; color: var(--b); }
+  .target strong { position: absolute; top: 12%; font-size: 3.2vmin; }
+  .target span { position: absolute; bottom: 15%; font: 2vmin var(--mono); }
+  .target::before, .target::after {
+    content: "";
+    position: absolute;
+    background: currentColor;
+    width: 6vmin;
+    height: 2px;
+  }
+  .target::after { transform: rotate(90deg); }
+  .target:active { background: #e3edf7; }
+  #mark {
+    position: fixed;
+    pointer-events: none;
+    transform: translate(-50%, -50%);
+    border: 2px solid white;
+    border-radius: 50%;
+    background: #ef582c;
+    width: 13px;
+    height: 13px;
+    box-shadow: 0 0 0 1px #64290e;
+  }
+  aside {
+    grid-area: 1 / 2 / 3 / 3;
+    background: #12253e;
+    color: white;
+    padding: 3vmin 2.3vmin;
+    display: flex;
+    flex-direction: column;
+    gap: 2vh;
+  }
+  aside h2, aside small { color: #b1c4da; }
+  aside .number { font-size: 1.45rem; font-weight: 700; }
+  #total { font-size: 4rem; line-height: 1; }
+  #unexpected.alert { color: #ffb48f; }
+  hr { margin: 0; border: 0; border-top: 1px solid #42536b; }
+  #expected { color: #91efda; font-weight: 700; }
+  footer { margin-top: auto; line-height: 2; font-size: .9rem; }
+  kbd { font: 1em var(--mono); background: #304863; padding: .1rem .3rem; border-radius: .2rem; }
+  section { padding: 2vmin 3vmin; border-top: 1px solid var(--line); overflow: hidden; }
+  table { width: 100%; text-align: left; border-collapse: collapse; font-size: .94rem; }
+  th, td { border-bottom: 1px solid var(--line); height: 4.3vh; }
+  th { color: #50627a; }
+  #empty { color: #50627a; text-align: center; margin: 5vh 0 0; }
+  @media (max-aspect-ratio: 6/5) {
+    :root { font-size: 1.8vw; }
+    aside { padding: 2vw 1vw; }
+    .target { width: 30vw; }
+    .target strong { font-size: 3.4vw; }
+    .target span { font-size: 2.2vw; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h2>Nomad / MCP</h2><h1>Click test</h1></div>
+    <span id="viewport"></span>
+  </header>
+  <div class="target" data-target="A"><strong>A</strong><span>0.20, 0.40</span></div>
+  <div class="target" data-target="B"><strong>B</strong><span>0.60, 0.40</span></div>
+</main>
+<aside>
+  <h2>Total clicks</h2>
+  <div id="total" class="number">0</div>
+  <div class="row">Target A <span id="A" class="number">0</span></div>
+  <div class="row">Target B <span id="B" class="number">0</span></div>
+  <div class="row">Outside <span id="outside" class="number">0</span></div>
+  <hr>
+  <div class="row">Down <span id="mousedown" class="number">0</span></div>
+  <div class="row">Up <span id="mouseup" class="number">0</span></div>
+  <hr>
+  <div>Expect <span id="expected">either target</span></div>
+  <div class="row">Unexpected <span id="unexpected" class="number">0</span></div>
+  <footer>
+    <kbd>A</kbd> <kbd>B</kbd> Pick target<br>
+    <kbd>N</kbd> No clicks<br>
+    <kbd>E</kbd> Either target<br>
+    <kbd>R</kbd> Reset counts<br>
+    <kbd>S</kbd> Save JSON
+  </footer>
+</aside>
+<section>
+  <header><h2>Recent events</h2><small>Newest first · CSS pixels</small></header>
+  <table>
+    <thead><tr><th>Time (UTC)</th><th>Event</th><th>Button</th><th>Target</th><th>X</th><th>Y</th><th>Expected</th></tr></thead>
+    <tbody id="log"></tbody>
+  </table>
+  <p id="empty">Waiting for mouse input</p>
+</section>
+<div id="mark" hidden></div>
+<script>
+  const byId = id => document.getElementById(id);
+  const buttons = ['left', 'middle', 'right', 'back', 'forward'];
+  const expectations = { a: 'A', b: 'B', n: 'none', e: 'either target' };
+  let expected = expectations.e;
+  let counts, events;
+
+  function reset() {
+    counts = { A: 0, B: 0, outside: 0, total: 0, unexpected: 0, mousedown: 0, mouseup: 0 };
+    events = [];
+    byId('log').replaceChildren();
+    byId('empty').hidden = false;
+    byId('mark').hidden = true;
+    showCounts();
+  }
+
+  function showCounts() {
+    for (const [id, count] of Object.entries(counts)) byId(id).textContent = count;
+    byId('unexpected').classList.toggle('alert', counts.unexpected > 0);
+  }
+
+  function record(event) {
+    if (!event.isTrusted) return;
+    const { type, clientX: x, clientY: y } = event;
+    const target = event.target.closest('[data-target]')?.dataset.target ?? 'outside';
+    const button = buttons[event.button] ?? String(event.button);
+    const time = new Date().toISOString();
+    const click = type === 'click' || type === 'auxclick';
+    const unexpected = click && (target === 'outside' || (expected !== expectations.e && expected !== target));
+    if (click) {
+      counts.total++;
+      counts[target]++;
+      if (unexpected) counts.unexpected++;
+    } else {
+      counts[type]++;
+    }
+    if (type === 'mousedown') {
+      const mark = byId('mark');
+      mark.style.left = x + 'px';
+      mark.style.top = y + 'px';
+      mark.hidden = false;
+    }
+    events.push({ time, type, button, target, x, y, expected, unexpected,
+      width: innerWidth, height: innerHeight, devicePixelRatio });
+    showCounts();
+    byId('empty').hidden = true;
+    const log = byId('log');
+    const row = log.insertRow(0);
+    for (const value of [time.slice(11, 23), type, button, target, x, y, expected]) {
+      row.insertCell().textContent = value;
+    }
+    if (log.rows.length > 5) log.deleteRow(-1);
+  }
+
+  function save() {
+    const data = JSON.stringify({ counts, events }, null, 2);
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
+    link.download = 'nomad-click-' + Date.now() + '.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
+
+  function showViewport() {
+    byId('viewport').textContent = innerWidth + ' × ' + innerHeight + ' · DPR ' + devicePixelRatio;
+  }
+
+  // Keyboard controls keep the whole viewport available for test clicks.
+  addEventListener('keydown', event => {
+    if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+    const key = event.key.toLowerCase();
+    if (Object.hasOwn(expectations, key)) {
+      expected = expectations[key];
+      byId('expected').textContent = expected;
+    }
+    if (key === 'r') reset();
+    if (key === 's') save();
+  });
+  for (const type of ['mousedown', 'mouseup', 'click', 'auxclick']) addEventListener(type, record);
+  addEventListener('contextmenu', event => event.preventDefault());
+  addEventListener('resize', showViewport);
+  showViewport();
+  reset();
+</script>
+</body>
+</html>

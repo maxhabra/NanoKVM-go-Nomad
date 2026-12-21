@@ -4,84 +4,114 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"NanoKVM-Server/service/hid"
+	"NanoKVM-Server/service/inputrouter"
 )
 
-func testLoad(path string, noteMove func(string), jitter func() time.Duration) *Jiggler {
-	return load(path, func(mode string, _ bool) *movement { noteMove(mode); return nil }, jitter)
+// Use the real router and replace only the final USB writes. Each test
+// reads the recorded times after the fake clock and callbacks have stopped.
+type testOutput struct {
+	moves []time.Time
+}
+
+func (o *testOutput) WriteKeyboardReport([]byte) error    { return nil }
+func (o *testOutput) WriteTouchScreenReport([]byte) error { return nil }
+func (o *testOutput) WriteRelativeMouseReport([]byte) error {
+	o.moves = append(o.moves, time.Now())
+	return nil
+}
+func (o *testOutput) WriteAbsoluteMouseReport(report []byte) error {
+	return o.WriteRelativeMouseReport(report)
+}
+
+func testRouter() *inputrouter.Router {
+	return inputrouter.New(&testOutput{}, inputrouter.NewTraceHub(0))
 }
 
 func TestIdleAndRandomDelay(t *testing.T) {
+	const run = 8 * time.Hour
 	for _, delay := range []time.Duration{0, 12 * time.Second, 30 * time.Second} {
 		t.Run(delay.String(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				var moves, draws atomic.Int64
-				j := testLoad(filepath.Join(t.TempDir(), "jiggler"), func(string) { moves.Add(1) }, func() time.Duration { draws.Add(1); return delay })
-				on := true
-				if _, err := j.Configure(&on, "", nil); err != nil {
+				output := &testOutput{}
+				router := inputrouter.New(output, nil)
+				var draws []time.Time
+				j := load(filepath.Join(t.TempDir(), "jiggler"), router, func() time.Duration {
+					draws = append(draws, time.Now())
+					return delay
+				})
+				start := time.Now()
+				if _, err := j.Start(run.Milliseconds()); err != nil {
 					t.Fatal(err)
 				}
-				for cycle := int64(1); cycle <= 2; cycle++ {
-					time.Sleep(idleInterval - time.Millisecond)
-					synctest.Wait()
-					if draws.Load() != cycle-1 || moves.Load() != cycle-1 {
-						t.Fatal("early draw or movement", draws.Load(), moves.Load())
-					}
-					time.Sleep(time.Millisecond)
-					synctest.Wait()
-					if draws.Load() != cycle {
-						t.Fatal("missing idle check", draws.Load())
-					}
-					if delay != 0 {
-						time.Sleep(delay - time.Millisecond)
-						synctest.Wait()
-						if moves.Load() != cycle-1 {
-							t.Fatal("early movement", moves.Load())
-						}
-						time.Sleep(time.Millisecond)
-						synctest.Wait()
-					}
-					if moves.Load() != cycle {
-						t.Fatal("missing movement", moves.Load())
-					}
+				time.Sleep(run)
+				synctest.Wait()
+				if j.Status().Enabled {
+					t.Fatal("timer did not expire")
 				}
-				on = false
-				if _, err := j.Configure(&on, "", nil); err != nil {
-					t.Fatal(err)
+				// Only complete nudges fit. At exactly eight hours expiry wins.
+				end := start.Add(run)
+				for idle := start.Add(time.Minute); idle.Before(end); idle = idle.Add(delay + time.Minute) {
+					if len(draws) == 0 || !draws[0].Equal(idle) {
+						t.Fatalf("expected random delay at %v", idle)
+					}
+					draws = draws[1:]
+					at := idle.Add(delay)
+					if !at.Before(end) {
+						break
+					}
+					if len(output.moves) < 2 || !output.moves[0].Equal(at) || !output.moves[1].Equal(at.Add(100*time.Millisecond)) {
+						t.Fatalf("expected one 100 ms nudge at %v", at)
+					}
+					output.moves = output.moves[2:]
+				}
+				if len(draws) != 0 || len(output.moves) != 0 {
+					t.Fatalf("unexpected extra draws %v or writes %v", draws, output.moves)
 				}
 			})
 		})
 	}
 }
 
-func TestActivityCancelsPendingMove(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		var moves atomic.Int64
-		j := testLoad(filepath.Join(t.TempDir(), "jiggler"), func(string) { moves.Add(1) }, func() time.Duration { return 12 * time.Second })
-		on := true
-		if _, err := j.Configure(&on, "", nil); err != nil {
-			t.Fatal(err)
-		}
-		time.Sleep(35 * time.Second)
-		j.Update()
-		time.Sleep(42*time.Second - time.Millisecond)
-		synctest.Wait()
-		if moves.Load() != 0 {
-			t.Fatal("old countdown fired")
-		}
-		time.Sleep(time.Millisecond)
-		synctest.Wait()
-		if moves.Load() != 1 {
-			t.Fatal("missing move after renewed idle period")
-		}
-		on = false
-		if _, err := j.Configure(&on, "", nil); err != nil {
-			t.Fatal(err)
-		}
-	})
+func TestInputCancelsPendingMovement(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		inputAt time.Duration
+		want    []time.Duration
+	}{
+		{"during random wait", 65 * time.Second, []time.Duration{137 * time.Second, 137*time.Second + 100*time.Millisecond}},
+		{"during nudge", 72*time.Second + 50*time.Millisecond, []time.Duration{72 * time.Second}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				output := &testOutput{}
+				router := inputrouter.New(output, nil)
+				j := load(filepath.Join(t.TempDir(), "jiggler"), router, func() time.Duration { return 12 * time.Second })
+				start := time.Now()
+				if _, err := j.Start((140 * time.Second).Milliseconds()); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(tc.inputAt)
+				if err := router.RouteVirtualKeyboardSession(hid.InternalInputSessionAI, []byte{0, 0, 4, 0, 0, 0, 0, 0}); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(140*time.Second - tc.inputAt)
+				synctest.Wait()
+				if j.Status().Enabled || len(output.moves) != len(tc.want) {
+					t.Fatalf("unexpected writes or extended deadline: %v", output.moves)
+				}
+				for i, at := range tc.want {
+					if got := output.moves[i].Sub(start); got != at {
+						t.Fatalf("write %d at %v, want %v", i, got, at)
+					}
+				}
+			})
+		})
+	}
 }
 
 func TestRestoreExpiryAndUnlimited(t *testing.T) {
@@ -91,7 +121,7 @@ func TestRestoreExpiryAndUnlimited(t *testing.T) {
 			t.Fatal(err)
 		}
 		delay := func() time.Duration { return 12 * time.Second }
-		j := testLoad(path, func(string) {}, delay)
+		j := load(path, testRouter(), delay)
 		if state := j.Status(); !state.Enabled || state.Mode != "absolute" || state.MaxHours != 8 {
 			t.Fatal(state)
 		}
@@ -100,8 +130,8 @@ func TestRestoreExpiryAndUnlimited(t *testing.T) {
 		j.timer.Stop() // Simulate shutting down the service.
 		j.timer = nil
 		j.mu.Unlock()
-		var moves atomic.Int64
-		j = testLoad(path, func(string) { moves.Add(1) }, delay)
+		router := testRouter()
+		j = load(path, router, delay)
 		if left := j.Status().RemainingMs; left != time.Hour.Milliseconds() {
 			t.Fatal("restored remaining ms", left)
 		}
@@ -110,9 +140,10 @@ func TestRestoreExpiryAndUnlimited(t *testing.T) {
 		if j.Status().Enabled {
 			t.Fatal("deadline did not stop restored run")
 		}
-		before := moves.Load()
+		before := router.Status().Dispatched
 		time.Sleep(time.Minute)
-		if moves.Load() != before {
+		synctest.Wait()
+		if router.Status().Dispatched != before {
 			t.Fatal("moved after expiry")
 		}
 		zero, on := int64(0), true
@@ -129,7 +160,7 @@ func TestRestoreExpiryAndUnlimited(t *testing.T) {
 		}
 		time.Sleep(time.Hour)
 		synctest.Wait()
-		j = testLoad(path, func(string) { t.Error("restarted expired run") }, delay)
+		j = load(path, testRouter(), delay)
 		if state := j.Status(); state.Enabled || state.MaxHours != 1 {
 			t.Fatal(state)
 		}
@@ -138,13 +169,12 @@ func TestRestoreExpiryAndUnlimited(t *testing.T) {
 
 func TestChangingLimitRestartsCountdown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		j := testLoad(filepath.Join(t.TempDir(), "jiggler"), func(string) {}, func() time.Duration { return 0 })
+		j := load(filepath.Join(t.TempDir(), "jiggler"), testRouter(), func() time.Duration { return 0 })
 		on := true
 		if _, err := j.Configure(&on, "", nil); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(2 * time.Hour)
-		j.Update()
 		for _, hours := range []int64{6, 0, 6} {
 			seconds := hours * 3600
 			state, err := j.Configure(nil, "", &seconds)
@@ -171,7 +201,7 @@ func TestSecondsSurviveRestartAndExpireBeforeMovement(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "jiggler")
 		loadTimer := func() *Jiggler {
-			return testLoad(path, func(string) { t.Error("moved past deadline") }, func() time.Duration { return 30 * time.Second })
+			return load(path, testRouter(), func() time.Duration { return 30 * time.Second })
 		}
 		j := loadTimer()
 		on, seconds := true, int64(1800)
@@ -212,7 +242,7 @@ func TestLegacyHoursAndInvalidLimits(t *testing.T) {
 		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
-		j := testLoad(path, func(string) {}, func() time.Duration { return 0 })
+		j := load(path, testRouter(), func() time.Duration { return 0 })
 		defer j.timer.Stop()
 		for _, invalid := range []int64{-1, maxRuntimeSeconds + 1} {
 			if _, err := j.Configure(nil, "", &invalid); err == nil {
@@ -227,7 +257,7 @@ func TestLegacyHoursAndInvalidLimits(t *testing.T) {
 
 func TestPauseResumeAndSecondViewer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		j := testLoad(filepath.Join(t.TempDir(), "jiggler"), func(string) {}, func() time.Duration { return 0 })
+		j := load(filepath.Join(t.TempDir(), "jiggler"), testRouter(), func() time.Duration { return 0 })
 		const halfHour = 1800000
 		if state, err := j.Start(halfHour); err != nil || state.RemainingMs != halfHour {
 			t.Fatal(state, err)

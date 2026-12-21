@@ -12,15 +12,18 @@ import (
 	"time"
 
 	"NanoKVM-Server/service/hid"
+	"NanoKVM-Server/service/inputrouter"
+
 	log "github.com/sirupsen/logrus"
 )
 
 const maxRuntimeSeconds = math.MaxInt32 * 3600 // Preserve the full legacy range of whole hours.
-const idleInterval = 30 * time.Second
+const idleInterval = 60 * time.Second
+const nudgeDuration = 100 * time.Millisecond
 const configFile = "/etc/kvm/mouse-jiggler"
 
 var GetJiggler = sync.OnceValue(func() *Jiggler {
-	return load(configFile, planMovement, func() time.Duration {
+	return load(configFile, inputrouter.GetRouter(), func() time.Duration {
 		return time.Duration(rand.IntN(31)) * time.Second
 	})
 })
@@ -58,24 +61,23 @@ type Status struct {
 }
 
 type Jiggler struct {
-	mu             sync.Mutex
-	path           string
-	config         settings
-	timer          *time.Timer
-	idleSince      time.Time
-	moveAt         time.Time
-	move           func(string, bool) *movement
-	motion         *movement
-	disconnectedAt time.Time
-	send           func([]byte) error
-	release        func()
-	jitter         func() time.Duration
+	mu           sync.Mutex
+	path         string
+	config       settings
+	timer        *time.Timer
+	idleSince    time.Time
+	moveAt       time.Time
+	returnReport []byte
+	router       *inputrouter.Router
+	jitter       func() time.Duration
 }
 
-func load(path string, move func(string, bool) *movement, jitter func() time.Duration) *Jiggler {
-	j := &Jiggler{path: path, config: settings{Mode: "relative", MaxSeconds: 8 * 3600}, move: move, jitter: jitter, disconnectedAt: time.Now(),
-		send:    func(report []byte) error { return hid.RoutePointerInput(hid.InternalInputSessionJiggler, report) },
-		release: func() { _ = hid.ReleaseInputSession(hid.InternalInputSessionJiggler, "mouse jiggler movement") },
+func load(path string, router *inputrouter.Router, jitter func() time.Duration) *Jiggler {
+	j := &Jiggler{
+		path:   path,
+		config: settings{Mode: "relative", MaxSeconds: 8 * 3600},
+		router: router,
+		jitter: jitter,
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -146,7 +148,7 @@ func (j *Jiggler) save(cfg settings) error {
 func (j *Jiggler) expireLocked(now time.Time) {
 	if end := j.config.deadline(); !end.IsZero() && !now.Before(end) {
 		j.config.StartedAt = 0
-		j.stopMovementLocked()
+		j.resetIdleLocked(now)
 		if err := j.save(j.config); err != nil {
 			log.Warnf("expire mouse jiggler: %v", err)
 		}
@@ -250,11 +252,10 @@ func (j *Jiggler) applyLocked(cfg settings, now time.Time, enabling bool) (Statu
 			return Status{}, err
 		}
 		if (j.config.StartedAt == 0) != (cfg.StartedAt == 0) {
-			j.idleSince = now
+			j.resetIdleLocked(now)
+		} else if cfg.Mode != j.config.Mode && j.returnReport != nil {
+			j.returnReport = nil
 			j.moveAt = time.Time{}
-		}
-		if cfg.StartedAt == 0 || cfg.Mode != j.config.Mode {
-			j.stopMovementLocked()
 		}
 		j.config = cfg
 		j.scheduleLocked()
@@ -262,71 +263,50 @@ func (j *Jiggler) applyLocked(cfg settings, now time.Time, enabling bool) (Statu
 	return j.statusLocked(), nil
 }
 
-// Accepted remote input, including input during the random wait, starts a new idle period.
-func (j *Jiggler) Update() {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	if j.config.StartedAt != 0 {
-		j.stopMovementLocked()
-		j.idleSince = time.Now()
-		j.moveAt = time.Time{}
-	}
+func (j *Jiggler) resetIdleLocked(since time.Time) {
+	j.idleSince = since
+	j.moveAt = time.Time{}
+	j.returnReport = nil
 }
 
-// SetConnected receives transitions of the desktop control WebSocket registry.
-func (j *Jiggler) SetConnected(connected bool) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	if connected {
-		j.disconnectedAt = time.Time{}
-		j.stopMovementLocked()
-	} else if j.disconnectedAt.IsZero() {
-		j.disconnectedAt = time.Now()
-	}
-}
-
-func (j *Jiggler) stopMovementLocked() {
-	if j.motion != nil {
-		j.release()
-		j.motion = nil
-	}
-}
-
+// Input can only postpone the next nudge. Check it on wakeup so a stream
+// of keyboard or pointer reports never needs to reschedule the timer.
 func (j *Jiggler) advanceLocked(now time.Time) {
-	if j.motion == nil {
-		idleAt := j.idleSince.Add(idleInterval)
-		if now.Before(idleAt) {
-			return
+	if last := j.router.LastInput(); last.After(j.idleSince) {
+		j.resetIdleLocked(last)
+	}
+	if j.returnReport != nil {
+		if err := j.router.RouteIdlePointer(j.returnReport, j.idleSince); err != nil {
+			log.Debugf("mouse jiggler return: %v", err)
 		}
-		if j.moveAt.IsZero() {
-			j.moveAt = idleAt.Add(j.jitter())
-		}
-		if now.Before(j.moveAt) {
-			return
-		}
-
-		curved := !j.disconnectedAt.IsZero() && now.Sub(j.disconnectedAt) > 5*time.Minute
-		j.motion = j.move(j.config.Mode, curved)
-		j.idleSince = now
+		j.returnReport = nil
 		j.moveAt = time.Time{}
-		if j.motion == nil {
-			return
-		}
-		j.motion.start = now
-	}
-	m := j.motion
-	if now.Before(m.nextFrame()) {
 		return
 	}
-	if err := j.send(m.reports[m.index]); err != nil {
-		log.Debugf("mouse jiggler report: %v", err)
-		j.stopMovementLocked()
+
+	idleAt := j.idleSince.Add(idleInterval)
+	if now.Before(idleAt) {
 		return
 	}
-	m.index++
-	if m.index == len(m.reports) {
-		j.stopMovementLocked()
+	if j.moveAt.IsZero() {
+		j.moveAt = idleAt.Add(j.jitter())
 	}
+	if now.Before(j.moveAt) {
+		return
+	}
+
+	since := j.idleSince
+	j.resetIdleLocked(now)
+	out, back := nudgeReports(j.config.Mode, hid.GetPointerModeStatus().Mode)
+	if out == nil {
+		return
+	}
+	if err := j.router.RouteIdlePointer(out, since); err != nil {
+		log.Debugf("mouse jiggler nudge: %v", err)
+		return
+	}
+	j.returnReport = back
+	j.moveAt = now.Add(nudgeDuration)
 }
 
 func (j *Jiggler) scheduleLocked() {
@@ -342,9 +322,6 @@ func (j *Jiggler) scheduleLocked() {
 	if next.IsZero() {
 		next = j.idleSince.Add(idleInterval)
 	}
-	if j.motion != nil {
-		next = j.motion.nextFrame()
-	}
 	if end := j.config.deadline(); !end.IsZero() && end.Before(next) {
 		next = end
 	}
@@ -353,11 +330,12 @@ func (j *Jiggler) scheduleLocked() {
 		j.mu.Lock()
 		defer j.mu.Unlock()
 		if j.timer != timer {
-			return
-		} // A stop or reconfiguration superseded this callback.
-		j.expireLocked(time.Now())
+			return // Stopped or reconfigured since this callback was queued.
+		}
+		now := time.Now()
+		j.expireLocked(now)
 		if j.config.StartedAt != 0 {
-			j.advanceLocked(time.Now())
+			j.advanceLocked(now)
 		}
 		j.scheduleLocked()
 	})

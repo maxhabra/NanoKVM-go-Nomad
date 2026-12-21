@@ -7,7 +7,90 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"NanoKVM-Server/service/hid"
 )
+
+func TestLastInputOnlyTracksSuccessfulUserWrites(t *testing.T) {
+	output := &transientRelativeOutput{}
+	router := New(output, nil)
+	now := time.Unix(100, 0)
+	router.now = func() time.Time { return now }
+	const session = 7 // Streamed viewer motion may be dropped under backpressure.
+	move := []byte{0, 12, 0, 0}
+	if err := router.RouteVirtualPointerSession(session, move); err != nil {
+		t.Fatal(err)
+	}
+	if !router.LastInput().Equal(now) {
+		t.Fatal("missing mouse input")
+	}
+	last := now
+	now = now.Add(time.Second)
+	output.timeouts = 1
+	if err := router.RouteVirtualPointerSession(session, move); err != nil || router.Status().BackpressureDropped != 1 {
+		t.Fatalf("expected a dropped motion, got %v", err)
+	}
+	if err := router.ReleaseInputSession(session, "done"); err != nil {
+		t.Fatal(err)
+	}
+	output.err = errors.New("write failed")
+	if err := router.RouteVirtualKeyboardSession(session, make([]byte, 8)); err == nil {
+		t.Fatal("expected keyboard write failure")
+	}
+	output.err = nil
+	if err := router.RouteIdlePointer(move, last); err != nil {
+		t.Fatal(err)
+	}
+	if len(router.Status().Sessions) != 0 {
+		t.Fatal("automatic movement took session ownership")
+	}
+	if !router.LastInput().Equal(last) {
+		t.Fatal("a drop, failure, cleanup or automatic nudge counted as user input")
+	}
+	if err := router.RouteLegacyKeyboardSession(1, []byte{0, 0, 4, 0, 0, 0, 0, 0}, 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	if !router.LastInput().Equal(now) {
+		t.Fatal("missing viewer keyboard input")
+	}
+	writes := len(output.writes)
+	if err := router.RouteIdlePointer(move, last); err == nil || len(output.writes) != writes {
+		t.Fatal("stale nudge reached the mouse after newer input")
+	}
+}
+
+func TestAutomaticNudgeRespectsHeldButtons(t *testing.T) {
+	for _, down := range [][]byte{{1, 0, 0, 0}, {1, 2, 0, 0, 0, 0, 0}} {
+		output := &fakeOutput{}
+		router := New(output, nil)
+		if err := router.RouteVirtualPointerSession(7, down); err != nil {
+			t.Fatal(err)
+		}
+		if err := router.RouteIdlePointer([]byte{0, 10, 10, 0}, router.LastInput()); err == nil || len(output.writes) != 1 {
+			t.Fatalf("nudge interrupted held report %v", down)
+		}
+	}
+}
+
+func TestAbsoluteWheelTimeoutIsNotReplayed(t *testing.T) {
+	output := &fakeOutput{err: os.ErrDeadlineExceeded}
+	router := New(output, nil)
+	err := router.RouteVirtualPointerSession(hid.InternalInputSessionAI, []byte{absoluteReportIDMouse, 0, 12, 0, 34, 0, 1})
+	if !errors.Is(err, os.ErrDeadlineExceeded) || len(output.writes) != 1 || !router.LastInput().IsZero() {
+		t.Fatalf("wheel timeout: writes=%v err=%v", output.writes, err)
+	}
+}
+
+func TestOneShotMotionCannotRecoverAsAnEmptyReport(t *testing.T) {
+	for _, session := range []uint64{hid.InternalInputSessionAI, hid.InternalInputSessionJiggler} {
+		output := &transientRelativeOutput{timeouts: 1}
+		router := New(output, nil)
+		err := router.RouteVirtualPointerSession(session, []byte{0, 10, 10, 0})
+		if !errors.Is(err, os.ErrDeadlineExceeded) || !router.LastInput().IsZero() || len(output.writes) != 0 {
+			t.Errorf("session %d: timeout became a successful write: %v, err=%v", session, output.writes, err)
+		}
+	}
+}
 
 type fakeOutput struct {
 	route  string

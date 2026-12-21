@@ -1,7 +1,6 @@
 package hid
 
 import (
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -13,21 +12,16 @@ import (
 )
 
 type Hid struct {
-	g0                           hidEndpoint
-	g1                           hidEndpoint
-	g2                           hidEndpoint
-	kbMutex                      sync.Mutex
-	mouseMutex                   sync.Mutex
-	cursor                       cursorEstimate // protected by mouseMutex
-	absolutePointerPositionMutex sync.Mutex
-	lastAbsolutePointerPosition  [4]byte
-	hasAbsolutePointerPosition   bool
-	lastAbsolutePointerState     byte
-	hasAbsolutePointerState      bool
-	pointerModeFile              string
-	pointerModeStatusFn          func() PointerModeStatus
-	openFileFn                   func(string) (hidFile, error)
-	nowFn                        func() time.Time
+	g0                  hidEndpoint
+	g1                  hidEndpoint
+	g2                  hidEndpoint
+	kbMutex             sync.Mutex
+	mouseMutex          sync.Mutex
+	lastAbsoluteReport  [7]byte // last successful HID2 mouse or stylus write, protected by mouseMutex
+	pointerModeFile     string
+	pointerModeStatusFn func() PointerModeStatus
+	openFileFn          func(string) (hidFile, error)
+	nowFn               func() time.Time
 }
 
 type hidFile interface {
@@ -122,6 +116,8 @@ func (h *Hid) openEndpointsNoLock() error {
 }
 
 func (h *Hid) CloseNoLock() {
+	// A reopened gadget may have a different descriptor or host.
+	h.lastAbsoluteReport = [7]byte{}
 	closeEndpointNoLock(&h.g0)
 	closeEndpointNoLock(&h.g1)
 	closeEndpointNoLock(&h.g2)
@@ -151,8 +147,6 @@ func (h *Hid) Open() {
 	defer h.kbMutex.Unlock()
 	h.mouseMutex.Lock()
 	defer h.mouseMutex.Unlock()
-
-	h.CloseNoLock()
 
 	h.OpenNoLock()
 }
@@ -219,7 +213,6 @@ func (h *Hid) WriteRelativeMouseReport(data []byte) error {
 	if err := h.writeNoLock(&h.g1, HID1, data); err != nil {
 		return err
 	}
-	h.cursor.move(int8(data[1]), int8(data[2]))
 	pushHIDMouseState(data)
 	return nil
 }
@@ -239,8 +232,7 @@ func (h *Hid) WriteAbsoluteMouseReport(data []byte) error {
 	if err := h.writeNoLock(&h.g2, HID2, data); err != nil {
 		return err
 	}
-	h.storeAbsolutePointerPosition(data)
-	h.cursor.anchor(binary.LittleEndian.Uint16(data[2:4]), binary.LittleEndian.Uint16(data[4:6]))
+	h.lastAbsoluteReport = [7]byte(data)
 	pushHIDMouseState(data[1:])
 	return nil
 }
@@ -314,66 +306,25 @@ func touchScreenReleaseReport() []byte {
 	return report
 }
 
-// EstimatedMousePosition returns pixel coordinates and the dimensions they use.
-func (h *Hid) EstimatedMousePosition(width, height uint16) (float64, float64, int, int) {
+// MouseState returns the raw position only for a buttons-up mouse on this gadget.
+func (h *Hid) MouseState() (PointerModeStatus, [4]byte, bool) {
 	h.mouseMutex.Lock()
 	defer h.mouseMutex.Unlock()
-	if width > 1 && height > 1 {
-		h.cursor.width, h.cursor.height = int(width), int(height)
-	}
-	w, hgt := h.cursor.dimensions()
-	return (0.5 + h.cursor.x) * float64(w-1), (0.5 + h.cursor.y) * float64(hgt-1), w, hgt
+	last := h.lastAbsoluteReport
+	return h.currentPointerModeStatus(), [4]byte(last[2:6]), last[0] == AbsoluteReportIDMouse && last[1] == 0
 }
 
-// Offsets from the center in fractions of the captured screen. USB relative
-// reports are counts; treating one count as one pixel approximates host motion.
-type cursorEstimate struct {
-	x, y          float64
-	width, height int
-}
-
-func (c *cursorEstimate) dimensions() (int, int) {
-	if c.width <= 1 || c.height <= 1 {
-		return 1920, 1080
-	}
-	return c.width, c.height
-}
-
-func (c *cursorEstimate) anchor(x, y uint16) {
-	c.x = float64(min(x, 32767))/32767 - 0.5
-	c.y = float64(min(y, 32767))/32767 - 0.5
-}
-
-func (c *cursorEstimate) move(dx, dy int8) {
-	w, h := c.dimensions()
-	c.x = max(-0.5, min(0.5, c.x+float64(dx)/float64(w-1)))
-	c.y = max(-0.5, min(0.5, c.y+float64(dy)/float64(h-1)))
-}
-
-func (h *Hid) storeAbsolutePointerPosition(data []byte) {
-	h.absolutePointerPositionMutex.Lock()
-	defer h.absolutePointerPositionMutex.Unlock()
-
-	copy(h.lastAbsolutePointerPosition[:], data[2:6])
-	h.hasAbsolutePointerPosition = true
-	h.lastAbsolutePointerState = data[1]
-	h.hasAbsolutePointerState = true
-}
-
-// absolutePointerReleaseReport builds a buttons-up report at the last
-// absolute position this process actually wrote. ok is false when no
-// position was ever observed, or when the last successful HID2 absolute
-// write carried no state bits, in which case the caller must skip the HID2
-// write instead of fabricating a coordinate the host never received.
-func (h *Hid) absolutePointerReleaseReport(reportID byte) (report []byte, ok bool) {
-	h.absolutePointerPositionMutex.Lock()
-	defer h.absolutePointerPositionMutex.Unlock()
-
-	if !h.hasAbsolutePointerPosition || !h.hasAbsolutePointerState || h.lastAbsolutePointerState == 0 {
+// A release must preserve the last delivered position. A zero state also
+// covers a newly opened gadget, where no coordinates are known yet.
+func (h *Hid) absolutePointerReleaseReport(reportID byte) ([]byte, bool) {
+	h.mouseMutex.Lock()
+	defer h.mouseMutex.Unlock()
+	last := h.lastAbsoluteReport
+	if last[1] == 0 {
 		return nil, false
 	}
-	position := h.lastAbsolutePointerPosition
-	return []byte{reportID, 0, position[0], position[1], position[2], position[3], 0}, true
+	last[0], last[1], last[6] = reportID, 0, 0
+	return last[:], true
 }
 
 func (h *Hid) currentPointerModeStatus() PointerModeStatus {

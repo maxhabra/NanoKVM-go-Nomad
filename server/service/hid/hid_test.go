@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -91,6 +90,32 @@ func TestWriteKeyboardReportReturnsWriteError(t *testing.T) {
 	}
 }
 
+func TestMouseStateRequiresIdleMouseOnCurrentGadget(t *testing.T) {
+	h := &Hid{g2: hidEndpoint{file: &fakeHIDFile{}}, pointerModeStatusFn: fixedPointerModeStatus(PointerModeSingleAbsolute)}
+	if _, _, ok := h.MouseState(); ok {
+		t.Fatal("no position at startup")
+	}
+	report := []byte{AbsoluteReportIDMouse, 0, 0, 0, 0x34, 0x12, 0xff}
+	if err := h.WriteAbsoluteMouseReport(report); err != nil {
+		t.Fatal(err)
+	}
+	if status, point, ok := h.MouseState(); !ok || status.Mode != PointerModeSingleAbsolute || point != [4]byte{0, 0, 0x34, 0x12} {
+		t.Fatalf("state=%+v, point=%v, ok=%v", status, point, ok)
+	}
+	h.Close()
+	if _, _, ok := h.MouseState(); ok {
+		t.Fatal("stale point survived USB close")
+	}
+	h.lastAbsoluteReport = [7]byte{AbsoluteReportIDMouse, 1, 0, 0, 0, 0, 0}
+	if _, _, ok := h.MouseState(); ok {
+		t.Fatal("mouse button still held")
+	}
+	h.lastAbsoluteReport = [7]byte{AbsoluteReportIDStylus, 0, 0, 0, 0, 0, 0}
+	if _, _, ok := h.MouseState(); ok {
+		t.Fatal("stylus position was treated as a mouse")
+	}
+}
+
 func TestWriteAbsoluteMouseReportDoesNotStoreFailedPosition(t *testing.T) {
 	seed := []byte{AbsoluteReportIDMouse, 0x03, 0x34, 0x12, 0x78, 0x56, 0xff}
 	next := []byte{AbsoluteReportIDMouse, 0x03, 0xab, 0xcd, 0xef, 0x01, 0}
@@ -106,7 +131,7 @@ func TestWriteAbsoluteMouseReportDoesNotStoreFailedPosition(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h := &Hid{g2: hidEndpoint{file: tt.file}}
-			h.storeAbsolutePointerPosition(seed)
+			h.lastAbsoluteReport = [7]byte(seed)
 
 			if err := h.WriteAbsoluteMouseReport(next); err == nil {
 				t.Fatal("WriteAbsoluteMouseReport unexpectedly succeeded")
@@ -154,7 +179,7 @@ func TestAbsolutePointerReleaseReportWithoutKnownPosition(t *testing.T) {
 
 func TestAbsolutePointerReleaseReportPreservesLastPosition(t *testing.T) {
 	h := &Hid{}
-	h.storeAbsolutePointerPosition([]byte{AbsoluteReportIDMouse, 0x03, 0x34, 0x12, 0x78, 0x56, 0xff})
+	h.lastAbsoluteReport = [7]byte{AbsoluteReportIDMouse, 0x03, 0x34, 0x12, 0x78, 0x56, 0xff}
 
 	for _, reportID := range []byte{AbsoluteReportIDMouse, AbsoluteReportIDStylus} {
 		report, ok := h.absolutePointerReleaseReport(reportID)
@@ -171,7 +196,7 @@ func TestAbsolutePointerReleaseReportPreservesLastPosition(t *testing.T) {
 func TestAbsolutePointerReleaseReportSkipsStatelessWrite(t *testing.T) {
 	for _, reportID := range []byte{AbsoluteReportIDMouse, AbsoluteReportIDStylus} {
 		h := &Hid{}
-		h.storeAbsolutePointerPosition([]byte{reportID, 0x00, 0x34, 0x12, 0x78, 0x56, 0xff})
+		h.lastAbsoluteReport = [7]byte{reportID, 0x00, 0x34, 0x12, 0x78, 0x56, 0xff}
 
 		report, ok := h.absolutePointerReleaseReport(reportID)
 		if ok || report != nil {
@@ -192,7 +217,7 @@ func TestAbsolutePointerReleaseReportKeepsStatefulRelease(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			seed := []byte{AbsoluteReportIDMouse, tt.state, 0x34, 0x12, 0x78, 0x56, 0xff}
 			h := &Hid{}
-			h.storeAbsolutePointerPosition(seed)
+			h.lastAbsoluteReport = [7]byte(seed)
 
 			for _, reportID := range []byte{AbsoluteReportIDMouse, AbsoluteReportIDStylus} {
 				report, ok := h.absolutePointerReleaseReport(reportID)
@@ -223,7 +248,7 @@ func TestAbsolutePointerReleaseStateEvidenceSurvivesFailedWrites(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h := &Hid{g2: hidEndpoint{file: tt.file}}
-			h.storeAbsolutePointerPosition(seed)
+			h.lastAbsoluteReport = [7]byte(seed)
 
 			if err := h.WriteAbsoluteMouseReport(next); err == nil {
 				t.Fatal("WriteAbsoluteMouseReport unexpectedly succeeded")
@@ -343,7 +368,7 @@ func TestReleaseAllInputsUsesOnlyActiveHID2Profile(t *testing.T) {
 				g2:                  hidEndpoint{file: hid2},
 				pointerModeStatusFn: fixedPointerModeStatus(mode),
 			}
-			h.storeAbsolutePointerPosition(seed)
+			h.lastAbsoluteReport = [7]byte(seed)
 
 			if err := h.ReleaseAllInputs(); err != nil {
 				t.Fatalf("ReleaseAllInputs: %v", err)
@@ -410,7 +435,7 @@ func TestReleaseAllInputsSkipsStatelessHID2(t *testing.T) {
 		g2:                  hidEndpoint{file: hid2},
 		pointerModeStatusFn: fixedPointerModeStatus(PointerModeAbsolute),
 	}
-	h.storeAbsolutePointerPosition([]byte{AbsoluteReportIDMouse, 0x00, 0x34, 0x12, 0x78, 0x56, 0xff})
+	h.lastAbsoluteReport = [7]byte{AbsoluteReportIDMouse, 0x00, 0x34, 0x12, 0x78, 0x56, 0xff}
 
 	if err := h.ReleaseAllInputs(); err != nil {
 		t.Fatalf("ReleaseAllInputs: %v", err)
@@ -921,34 +946,4 @@ func TestHIDWriteClosedFileRetryUsesFreshDeadline(t *testing.T) {
 	if len(nowValues) != 0 {
 		t.Fatalf("unused now values = %v", nowValues)
 	}
-}
-
-func TestEstimatedCursorTracksDeliveredMotion(t *testing.T) {
-	relative := &fakeHIDFile{}
-	h := &Hid{g1: hidEndpoint{file: relative}, g2: hidEndpoint{file: &fakeHIDFile{}}}
-	check := func(wantX, wantY float64) {
-		t.Helper()
-		x, y, w, height := h.EstimatedMousePosition(2560, 1440)
-		if math.Abs(x-wantX) > 0.01 || math.Abs(y-wantY) > 0.01 || w != 2560 || height != 1440 {
-			t.Fatalf("position (%v,%v), want (%v,%v)", x, y, wantX, wantY)
-		}
-	}
-	check(1279.5, 719.5)
-	if err := h.WriteAbsoluteMouseReport([]byte{AbsoluteReportIDMouse, 0, 0xff, 0x7f, 0, 0, 0}); err != nil {
-		t.Fatal(err)
-	}
-	check(2559, 0)
-	if err := h.WriteRelativeMouseReport([]byte{0, 100, 0xff, 0}); err != nil {
-		t.Fatal(err)
-	}
-	check(2559, 0)
-	if err := h.WriteRelativeMouseReport([]byte{0, 0xf6, 30, 0}); err != nil {
-		t.Fatal(err)
-	}
-	check(2549, 30)
-	relative.defaultWriteErr = errors.New("failed")
-	if err := h.WriteRelativeMouseReport([]byte{0, 6, 15, 0}); err == nil {
-		t.Fatal("expected failure")
-	}
-	check(2549, 30)
 }

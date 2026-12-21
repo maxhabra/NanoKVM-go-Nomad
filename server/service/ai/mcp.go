@@ -9,6 +9,7 @@ import (
 
 	"NanoKVM-Server/service/media"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -46,16 +47,37 @@ type MoveMouseParams struct {
 }
 
 type ClickMouseParams struct {
-	Button          string  `json:"button" jsonschema:"left, right, middle, back, or forward"`
-	Clicks          int     `json:"clicks,omitempty" jsonschema:"number of clicks"`
-	Mode            string  `json:"mode,omitempty" jsonschema:"absolute or relative"`
-	X               float64 `json:"x,omitempty" jsonschema:"absolute normalized x inside the screenshot content area, 0.0 to 1.0 of the image width (never pixels)"`
-	Y               float64 `json:"y,omitempty" jsonschema:"absolute normalized y inside the screenshot content area, 0.0 to 1.0 of the image height (never pixels)"`
-	CoordinateSpace string  `json:"coordinateSpace,omitempty" jsonschema:"content (default, relative to the screenshot content area) or source (whole captured frame)"`
+	Button          string   `json:"button" jsonschema:"left or right. Pointer clicks also support middle, back and forward"`
+	Clicks          int      `json:"clicks,omitempty" jsonschema:"number of clicks (default 1, clamped to 1..5)"`
+	Mode            string   `json:"mode,omitempty" jsonschema:"absolute requires both x and y. Omit mode or use relative to click the current pointer without coordinates"`
+	X               *float64 `json:"x,omitempty" jsonschema:"required only for absolute mode, normalized horizontal position from 0 to 1 (never pixels)"`
+	Y               *float64 `json:"y,omitempty" jsonschema:"required only for absolute mode, normalized vertical position from 0 to 1 (never pixels)"`
+	CoordinateSpace string   `json:"coordinateSpace,omitempty" jsonschema:"absolute only. Use content (default, full screenshot content area) or source (whole captured frame)"`
+}
+
+func clickMouseTool() *mcp.Tool {
+	schema, err := jsonschema.For[ClickMouseParams](nil)
+	if err != nil {
+		panic(err)
+	}
+	// Pointers distinguish zero from omission in Go. Keep null invalid on the
+	// wire so {"x":null} cannot turn into a click at the current pointer.
+	for _, axis := range []string{"x", "y"} {
+		field := schema.Properties[axis]
+		field.Type, field.Types = "number", nil
+		field.Minimum, field.Maximum = new(0.0), new(1.0)
+	}
+	schema.Properties["mode"].Pattern = `\S`
+	schema.Properties["coordinateSpace"].Pattern = `\S`
+	return &mcp.Tool{
+		Name:        "click_mouse",
+		Description: "Omit x, y and coordinateSpace to click the current pointer. On absolute-only USB layouts, first position it with move_mouse in absolute mode. To click a point directly, set mode=absolute and supply both x and y normalized to 0..1 in the full screenshot content area. On iPhone, right-click once before the first click.",
+		InputSchema: schema,
+	}
 }
 
 type ScrollMouseParams struct {
-	DeltaY int `json:"deltaY" jsonschema:"vertical wheel movement"`
+	DeltaY int `json:"deltaY" jsonschema:"Signed vertical wheel steps. Zero sends no input."`
 }
 
 type ScreenshotParams struct {
@@ -147,8 +169,8 @@ func registerTools(server *mcp.Server, remote *Remote, limiter *toolRateLimiter)
 	registerControlTool(names, server, &mcp.Tool{Name: "type_text", Description: "Type text using the selected target keyboard layout. If compatible punctuation is enabled, unavailable punctuation may be replaced (replacedCount). Other unsupported characters fail before typing."}, typeTextHandler(remote, limiter))
 	registerControlTool(names, server, &mcp.Tool{Name: "press_keys", Description: "Press one keyboard shortcut on the remote host"}, pressKeysHandler(remote, limiter))
 	registerControlTool(names, server, &mcp.Tool{Name: "move_mouse", Description: "Move the remote mouse pointer. Absolute x/y are normalized coordinates (0.0-1.0, never pixels) inside the screenshot content area, which is the de-letterboxed frame the screenshot tool returns."}, moveMouseHandler(remote, limiter))
-	registerControlTool(names, server, &mcp.Tool{Name: "click_mouse", Description: "Click a remote mouse button. Absolute x/y are normalized coordinates (0.0-1.0, never pixels) in the same content area as move_mouse and screenshot. If the target is an iPhone, must right-click once before the first click."}, clickMouseHandler(remote, limiter))
-	registerControlTool(names, server, &mcp.Tool{Name: "scroll_mouse", Description: "Scroll the remote mouse wheel"}, scrollMouseHandler(remote, limiter))
+	registerControlTool(names, server, clickMouseTool(), clickMouseHandler(remote, limiter))
+	registerControlTool(names, server, &mcp.Tool{Name: "scroll_mouse", Description: "Scroll at the current pointer. On an absolute-only mouse, first position it with move_mouse in absolute mode. Reposition if it moved."}, scrollMouseHandler(remote, limiter))
 	registerControlTool(names, server, &mcp.Tool{Name: "screenshot", Description: "Capture a JPEG screenshot from the remote display. The image is cropped to the effective content area, so black borders are removed whenever portal cropping is enabled; absolute mouse coordinates stay relative to that content area, not to the returned image."}, screenshotHandler(limiter))
 	registerControlTool(names, server, &mcp.Tool{Name: "media_session_help", Description: "Return the complete machine-readable NanoKVM WebRTC media protocol: control/data-plane boundary, signaling, track directions, exact Opus framing, lifecycle, pacing, interruption, recovery, and client examples. Call this before implementing a real-time media client."}, mediaSessionHelpHandler(limiter))
 	registerControlTool(names, server, &mcp.Tool{Name: "media_session_create", Description: "Create a short-lived capability-scoped WebRTC authorization. The returned token is only for the signaling URL; real-time audio is carried by WebRTC RTP tracks, never by MCP."}, mediaSessionCreateHandler(limiter))
@@ -237,43 +259,37 @@ func clickMouseHandler(remote *Remote, limiter *toolRateLimiter) mcp.ToolHandler
 			return nil, ToolOKResult{}, err
 		}
 
+		button := strings.ToLower(strings.TrimSpace(input.Button))
+		var target *[4]byte
 		switch normalizedMode(input.Mode, "relative") {
 		case "absolute":
-			button := strings.ToLower(strings.TrimSpace(input.Button))
-			if button == "" {
-				button = "left"
+			if input.X == nil || input.Y == nil {
+				return nil, ToolOKResult{}, fmt.Errorf("absolute clicks require both x and y in 0..1. No input was sent")
+			}
+			switch strings.ToLower(strings.TrimSpace(input.CoordinateSpace)) {
+			case "", "content", "source":
+			default:
+				return nil, ToolOKResult{}, fmt.Errorf("coordinateSpace must be content or source. No input was sent")
 			}
 			if button != "left" && button != "right" {
 				return nil, ToolOKResult{}, fmt.Errorf("absolute mouse clicks only support left and right buttons")
 			}
 
-			x, y, err := resolveAbsolutePoint(ctx, input.X, input.Y, input.CoordinateSpace)
+			x, y, err := resolveAbsolutePoint(ctx, *input.X, *input.Y, input.CoordinateSpace)
 			if err != nil {
 				return nil, ToolOKResult{}, err
 			}
-			clicks := clampClickCount(input.Clicks)
-			for i := 0; i < clicks; i++ {
-				if err := remote.TouchAbsoluteButton(x, y, button, defaultClickDelayMS*time.Millisecond); err != nil {
-					return nil, ToolOKResult{}, err
-				}
-				if i+1 < clicks {
-					time.Sleep(defaultClickDelayMS * time.Millisecond)
-				}
-			}
-			return nil, ToolOKResult{OK: true}, nil
+			target = new(absolutePoint(x, y))
 		case "relative":
+			if input.X != nil || input.Y != nil || input.CoordinateSpace != "" {
+				return nil, ToolOKResult{}, fmt.Errorf("use mode=absolute with both x and y, or omit x, y and coordinateSpace to click the current pointer. No input was sent")
+			}
 		default:
 			return nil, ToolOKResult{}, fmt.Errorf("unknown mouse mode: %s", input.Mode)
 		}
-
-		button := strings.ToLower(strings.TrimSpace(input.Button))
-		if button == "" {
-			button = "left"
-		}
-		if err := remote.Click(button, clampClickCount(input.Clicks), defaultClickDelayMS*time.Millisecond); err != nil {
+		if err := remote.click(target, button, input.Clicks, defaultClickDelayMS*time.Millisecond); err != nil {
 			return nil, ToolOKResult{}, err
 		}
-
 		return nil, ToolOKResult{OK: true}, nil
 	}
 }
@@ -443,10 +459,6 @@ func clampDelayMS(value int, fallback int) int {
 		return fallback
 	}
 	return clampInt(value, 0, 1000)
-}
-
-func clampClickCount(value int) int {
-	return clampInt(value, 1, 5)
 }
 
 func checkRate(limiter *toolRateLimiter, tool string) error {

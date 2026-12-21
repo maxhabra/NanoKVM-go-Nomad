@@ -4,70 +4,40 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"strings"
 )
 
-func (router *Router) RouteLegacyKeyboardSession(
-	session SessionID,
-	report []byte,
-	sequence uint32,
-	capturedAtMS uint32,
-) error {
-	eventEpoch := router.routingEpoch.Load()
-	frame, kind, err := adaptLegacyKeyboard(report, sequence, capturedAtMS)
-	return router.routeLegacySession(session, SourceLegacyKeyboard, kind, report, frame, sequence, capturedAtMS, err, eventEpoch)
+func (router *Router) RouteLegacyKeyboardSession(session SessionID, report []byte, sequence, capturedAtMS uint32) error {
+	return router.routeAdaptedSession(session, SourceLegacyKeyboard, report, sequence, capturedAtMS, nil)
 }
 
-func (router *Router) RouteLegacyPointerSession(
-	session SessionID,
-	report []byte,
-	sequence uint32,
-	capturedAtMS uint32,
-) error {
-	eventEpoch := router.routingEpoch.Load()
-	frame, kind, err := adaptLegacyPointer(report, sequence, capturedAtMS)
-	return router.routeLegacySession(session, SourceLegacyPointer, kind, report, frame, sequence, capturedAtMS, err, eventEpoch)
+func (router *Router) RouteLegacyPointerSession(session SessionID, report []byte, sequence, capturedAtMS uint32) error {
+	return router.routeAdaptedSession(session, SourceLegacyPointer, report, sequence, capturedAtMS, nil)
 }
 
-func (router *Router) routeLegacySession(
-	session SessionID,
-	source Source,
-	kind Kind,
-	report []byte,
-	frame []byte,
-	sequence uint32,
-	capturedAtMS uint32,
-	adaptErr error,
-	eventEpoch uint64,
-) error {
-	return router.routeAdaptedSession(
-		session,
-		source,
-		kind,
-		report,
-		frame,
-		sequence,
-		capturedAtMS,
-		adaptErr,
-		eventEpoch,
-		"legacy-adapted",
-		"legacy WebSocket HID report converted to input-router v1",
-	)
-}
-
+// Browser compatibility frames and internal HID producers share the same
+// decoding, trace and dispatch path. Only browser frames supply a timestamp.
 func (router *Router) routeAdaptedSession(
-	session SessionID,
-	source Source,
-	kind Kind,
-	report []byte,
-	frame []byte,
-	sequence uint32,
-	capturedAtMS uint32,
-	adaptErr error,
-	eventEpoch uint64,
-	stage string,
-	meaning string,
+	session SessionID, source Source, report []byte, sequence, capturedAtMS uint32, check func() error,
 ) error {
+	eventEpoch := router.routingEpoch.Load()
 	now := router.now().UnixMilli()
+	stage := "legacy-adapted"
+	meaning := "legacy WebSocket HID report converted to input-router v1"
+	if source != SourceLegacyKeyboard && source != SourceLegacyPointer {
+		sequence = router.internalSequence.Add(1)
+		capturedAtMS = uint32(now)
+		stage = "internal-adapted"
+		meaning = strings.Replace(sourceName(source), "-", " ", 1) + " HID report converted to input-router v1"
+	}
+	adapt := adaptLegacyPointer
+	switch source {
+	case SourceLegacyKeyboard, SourceVirtualKeyboard:
+		adapt = adaptLegacyKeyboard
+	case SourceVirtualTouch:
+		adapt = adaptLegacyTouchscreen
+	}
+	frame, kind, adaptErr := adapt(report, sequence, capturedAtMS)
 	record := TraceRecord{
 		SessionID:    uint64(session),
 		SourceSeq:    sequence,
@@ -95,7 +65,8 @@ func (router *Router) routeAdaptedSession(
 	}
 
 	router.traces.Publish(record)
-	return router.routeSessionAtEpoch(session, frame, eventEpoch)
+	frame[1] = byte(source)
+	return router.routeSessionAtEpoch(session, frame, eventEpoch, check)
 }
 
 func adaptLegacyKeyboard(report []byte, sequence, capturedAtMS uint32) ([]byte, Kind, error) {
