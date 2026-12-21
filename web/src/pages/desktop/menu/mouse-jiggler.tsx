@@ -10,6 +10,7 @@ export function MouseJigglerButton() {
   const { t } = useTranslation();
   const { config, blocked, busy, maxSeconds, editingDuration, update } = useMouseJiggler();
   const [open, setOpen] = useState(false);
+  const [focused, setFocused] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
   const cancel = useRef(false);
@@ -18,10 +19,6 @@ export function MouseJigglerButton() {
   const editing = draft !== null;
   const parsed = editing ? parseJigglerDuration(draft) : null;
   const invalid = editing && parsed === null;
-
-  useLayoutEffect(() => {
-    if (editing) field.current?.select();
-  }, [editing]);
 
   useEffect(() => {
     if (!open || !active || !maxSeconds || editing) return;
@@ -33,7 +30,12 @@ export function MouseJigglerButton() {
     config?.enabled && !editingDuration
       ? Math.max(0, Math.ceil((config.remainingMs - (performance.now() - config.sampledAt)) / 1000))
       : (maxSeconds ?? 0);
-  const display = maxSeconds === 0 ? '∞' : formatJigglerDuration(seconds);
+  const display = maxSeconds === 0 ? (focused ? '0' : '∞') : formatJigglerDuration(seconds);
+
+  // Updating the input value on each tick clears the browser's selection.
+  useLayoutEffect(() => {
+    if (focused && !editing) field.current?.select();
+  }, [focused, editing, display]);
 
   return (
     <MenuItem
@@ -66,7 +68,7 @@ export function MouseJigglerButton() {
             <input
               ref={field}
               aria-invalid={invalid}
-              className="aria-[invalid=true]:border-red-400 box-border shrink-0 rounded border border-solid border-neutral-600 bg-neutral-900 px-2 py-1 text-center font-mono text-sm tabular-nums text-neutral-100 outline-none focus:border-blue-400"
+              className="box-border shrink-0 rounded border border-solid border-neutral-600 bg-neutral-900 px-2 py-1 text-center font-mono text-sm tabular-nums text-neutral-100 outline-none focus:border-blue-400 aria-[invalid=true]:border-red-400"
               style={{
                 width: `calc(${Math.max(8, (draft ?? display).length)}ch + 1.25rem)`,
                 maxWidth: '19ch'
@@ -78,7 +80,7 @@ export function MouseJigglerButton() {
               enterKeyHint="done"
               onFocus={() => {
                 cancel.current = false;
-                setDraft(maxSeconds ? formatJigglerDuration(maxSeconds) : '0');
+                setFocused(true);
               }}
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={(event) => {
@@ -91,6 +93,7 @@ export function MouseJigglerButton() {
                 }
               }}
               onBlur={() => {
+                setFocused(false);
                 setDraft(null);
                 if (!cancel.current && parsed !== null && parsed !== maxSeconds) {
                   void update({ maxSeconds: parsed });
