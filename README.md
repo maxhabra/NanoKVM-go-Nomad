@@ -12,6 +12,7 @@ This repository contains the source and offline builds for the **Go+ running fir
 
 - **USB webcam sharing.** Present a browser camera to the workstation as a 720p USB webcam. The stream adapts to the available upload bandwidth and reports live delivery statistics.
 - **Target keyboard layouts.** Choose from 11 layouts for dashboard Paste and MCP text entry, including Canadian French, Canadian Multilingual Standard and Microsoft Pinyin.
+- **[MCP visual feedback](#mcp-visual-feedback).** Click, press a shortcut or type text and get a fresh screenshot or crop in the same call. A client can check the result without a second request.
 - **[Additional Compatability](#additional-compatability).** Web Paste and MCP can substitute common punctuation and spaces that the selected keyboard layout cannot type. This setting is on by default for all 11 layouts.
 - **USB endpoint management.** See how many of the Go+’s seven USB IN endpoints are available. The mouse uses one endpoint by default.
 
@@ -144,6 +145,20 @@ For example, paste `C’est déjà l’été.` with **Canadian French** selected
 Both text-entry paths accept up to 1,024 characters per request and validate the entire string before typing. If any characters remain unsupported, Nomad lists their Unicode values and sends no keys. A newline sends Enter and a tab sends Tab. The Pinyin profile requires Microsoft Pinyin in Chinese mode with Full Pinyin and V-mode enabled on the workstation. It can enter mixed Chinese and Latin text using printable characters in the Unicode Basic Multilingual Plane.
 
 Sipeed provides the optional MCP service for screen capture and input. Enable **Settings → AI → MCP Service** and connect your client to `https://<device>/api/mcp` with the generated API key. Nomad’s `type_text` uses the saved layout. Use `press_keys` for physical key combinations. Memory and OCR tools require the separate **Memory Fabric** setting. [MCP setup, tools and examples](docs/mcp-usage.md)
+
+#### MCP visual feedback
+
+Add `"observe": {}` to `click_mouse`, `press_keys` or `type_text` to get a fresh JPEG of the full content area. Omit it to keep the original response. This works with Memory Fabric disabled.
+
+For example, in an application that uses Ctrl+O to open a file, send these arguments to `press_keys` to give the dialog 350 ms to appear before capture.
+
+```json
+{"keys":["ControlLeft","KeyO"],"observe":{"delayMs":350}}
+```
+
+To check just one field, set `x`, `y`, `w` and `h` inside `observe` in pixels relative to the top left of the content area. Absolute clicks still use normalized coordinates. The defaults are a 150 ms delay after input, JPEG quality 85 and a 2,000 ms timeout that includes the delay.
+
+**Check input and capture separately.** A successful input result confirms that Nomad sent the input. If `structuredContent.observation.ok` is false or the image shows a transition, use `screenshot` to check the screen before repeating the action. [Crop examples, timing options and capture metadata](docs/mcp-usage.md#visual-feedback-after-input)
 
 ### USB devices and pointer modes
 

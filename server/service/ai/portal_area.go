@@ -94,18 +94,21 @@ func (cache *captureSizeCache) ensureCaptureSize(ctx context.Context) (int, int,
 		return width, height, true
 	}
 
-	timeoutMS := defaultSnapshotTimeout
-	header, _, err := captureSnapshot(ctx, SnapshotRequest{
-		Quality:   40,
-		TimeoutMS: &timeoutMS,
-	})
+	header, _, err := cache.probe(ctx, 40)
 	if err != nil || !header.OK {
 		log.Warnf("portal area: cannot learn capture size: %v (ret %d)", err, header.RetCode)
 		return 0, 0, false
 	}
 
-	cache.set(header.Width, header.Height)
 	return header.Width, header.Height, true
+}
+
+func (cache *captureSizeCache) probe(ctx context.Context, quality int) (SnapshotHeader, []byte, error) {
+	header, frame, err := captureSnapshot(ctx, SnapshotRequest{Quality: quality, TimeoutMS: new(defaultSnapshotTimeout)})
+	if err == nil && header.OK {
+		cache.set(header.Width, header.Height)
+	}
+	return header, frame, err
 }
 
 // currentContentArea resolves the persisted portal configuration into the crop
@@ -355,20 +358,43 @@ type snapshotPlan struct {
 	sourceWidth  int
 	sourceHeight int
 	cropped      bool
+	probe        SnapshotHeader
+	probeJPEG    []byte
 }
 
-func buildSnapshotPlan(ctx context.Context, input ScreenshotParams) snapshotPlan {
+// A cropped JPEG only reports its own size. Use a fresh full-frame probe
+// for both the portal and the caller crop, and keep its dimensions local to
+// this request. Never fall back to a full image after a failed size probe.
+func buildSnapshotPlan(ctx context.Context, input ScreenshotParams) (snapshotPlan, *ScreenshotResult) {
 	plan := snapshotPlan{
 		request: SnapshotRequest{Quality: input.Quality, TimeoutMS: input.TimeoutMS},
 		area:    contentArea{width: 1, height: 1, source: areaSourceNone},
 	}
+	config, _, err := loadPortalConfig()
+	if err != nil {
+		log.Warnf("portal area: cannot read portal config: %v", err)
+	}
+	if (input.W <= 0 || input.H <= 0) && (config == nil || !portalConfigNeedsFrameSize(config)) {
+		return plan, nil
+	}
 
-	area, sourceWidth, sourceHeight, active := currentContentArea(ctx)
+	header, frame, err := portalCaptureSize.probe(ctx, input.Quality)
+	if err != nil || !header.OK {
+		message := header.Message
+		if err != nil {
+			message = err.Error()
+		}
+		return plan, &ScreenshotResult{RetCode: header.RetCode, Message: "cannot determine screenshot size: " + message}
+	}
+	// Keep this request's fresh probe for regions rejected by the encoder.
+	plan.probe, plan.probeJPEG = header, frame
+	sourceWidth, sourceHeight := header.Width, header.Height
+	area := resolveContentArea(config, sourceWidth, sourceHeight)
 	plan.area = area
 	plan.sourceWidth, plan.sourceHeight = sourceWidth, sourceHeight
 
 	contentX, contentY, contentW, contentH := 0, 0, 0, 0
-	if active {
+	if area.source != areaSourceNone {
 		contentX, contentY, contentW, contentH = area.pixelRect(sourceWidth, sourceHeight)
 		if contentW <= 0 || contentH <= 0 {
 			// The frame is smaller than the encoder's minimum crop, so the
@@ -378,13 +404,6 @@ func buildSnapshotPlan(ctx context.Context, input ScreenshotParams) snapshotPlan
 		}
 	}
 	if contentW <= 0 || contentH <= 0 {
-		// The content area is the whole frame. A cached frame size is enough to
-		// report it without spending an extra capture.
-		if plan.sourceWidth <= 0 || plan.sourceHeight <= 0 {
-			if cachedWidth, cachedHeight, ok := portalCaptureSize.get(); ok {
-				plan.sourceWidth, plan.sourceHeight = cachedWidth, cachedHeight
-			}
-		}
 		contentX, contentY, contentW, contentH = 0, 0, plan.sourceWidth, plan.sourceHeight
 	}
 	plan.contentRect = newScreenshotContentRect(contentX, contentY, contentW, contentH)
@@ -400,7 +419,7 @@ func buildSnapshotPlan(ctx context.Context, input ScreenshotParams) snapshotPlan
 			plan.captureRect = newScreenshotContentRect(input.X, input.Y, input.W, input.H)
 			plan.cropped = true
 		}
-		return plan
+		return plan, nil
 	}
 
 	x, y, w, h := applySubCrop(input, contentX, contentY, contentW, contentH)
@@ -413,7 +432,7 @@ func buildSnapshotPlan(ctx context.Context, input ScreenshotParams) snapshotPlan
 		plan.cropped = true
 	}
 
-	return plan
+	return plan, nil
 }
 
 func newScreenshotContentRect(left int, top int, width int, height int) *ScreenshotContentRect {

@@ -1,0 +1,130 @@
+package ai
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"time"
+
+	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+const (
+	defaultObservationDelayMS   = 150
+	defaultObservationTimeoutMS = 2000
+)
+
+type ObservationParams struct {
+	ScreenshotParams
+	DelayMS *int `json:"delayMs,omitempty" jsonschema:"Wait after input release before requesting a frame. Defaults to 150 ms. Use 0 for immediate capture."`
+}
+
+// The SDK validates this schema before calling any input handler. Pointers
+// distinguish omitted fields from explicit zero, but null is never a request.
+func actionSchema[T any]() *jsonschema.Schema {
+	schema, err := jsonschema.For[T](nil)
+	if err != nil {
+		panic(err)
+	}
+	observe := schema.Properties["observe"]
+	observe.Type, observe.Types = "object", nil
+	observe.Description = "Optional fresh JPEG after input. Use {} for the full content area or x/y/w/h in content pixels for a crop. If observation.ok is false, inspect with screenshot before retrying input."
+	integer := func(name string, min, max float64) {
+		field := observe.Properties[name]
+		field.Type, field.Types = "integer", nil
+		field.Minimum, field.Maximum = &min, &max
+	}
+	integer("quality", 1, 100)
+	integer("timeoutMs", 1, snapshotTimeoutMaxMS)
+	integer("delayMs", 0, snapshotTimeoutMaxMS-1)
+	for _, field := range []string{"x", "y", "w", "h"} {
+		integer(field, 0, math.MaxInt32)
+	}
+	observe.Properties["quality"].Description = "JPEG quality, default 85."
+	observe.Properties["timeoutMs"].Description = "Total observation budget including delay and crop size probe, default 2000 ms. Must exceed delayMs."
+	return schema
+}
+
+func (o *ObservationParams) delayMS() int {
+	if o.DelayMS == nil {
+		return defaultObservationDelayMS
+	}
+	return *o.DelayMS
+}
+
+func (o *ObservationParams) timeoutMS() int {
+	if o.TimeoutMS == nil {
+		return defaultObservationTimeoutMS
+	}
+	return *o.TimeoutMS
+}
+
+// Check relationships between fields before dispatching even the first report.
+func (o *ObservationParams) validate() error {
+	if o == nil {
+		return nil
+	}
+	if o.delayMS() >= o.timeoutMS() {
+		return fmt.Errorf("observe.timeoutMs must exceed observe.delayMs. No input was sent")
+	}
+	if o.W == 0 && o.H == 0 && o.X == 0 && o.Y == 0 {
+		return nil
+	}
+	if o.W == 0 || o.H == 0 {
+		return fmt.Errorf("observe crops require both w and h. No input was sent")
+	}
+	// Leave room for the encoder's minimum size and even boundary on ARMv7.
+	if o.X > math.MaxInt32-max(o.W, minimumCropPixels)-1 || o.Y > math.MaxInt32-max(o.H, minimumCropPixels)-1 {
+		return fmt.Errorf("observe crop exceeds the snapshot coordinate range. No input was sent")
+	}
+	return nil
+}
+
+// Expand to even encoder boundaries so an odd origin does not lose the
+// rightmost or bottom pixel. The result reports the applied rectangle.
+func (o *ObservationParams) screenshot() ScreenshotParams {
+	input := o.ScreenshotParams
+	input.TimeoutMS = new(o.timeoutMS() - o.delayMS())
+	if input.W > 0 {
+		input.X, input.Y = o.X&^1, o.Y&^1
+		input.W = max(minimumCropPixels, ((o.X+o.W+1)&^1)-input.X)
+		input.H = max(minimumCropPixels, ((o.Y+o.H+1)&^1)-input.Y)
+	}
+	return input
+}
+
+// Called only once the input session and HID lock have been released. Never
+// return an MCP tool error for a failed observation of a completed action.
+func observeAfterInput(ctx context.Context, limiter *toolRateLimiter, o *ObservationParams) (*mcp.CallToolResult, *ScreenshotResult) {
+	if o == nil {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(o.timeoutMS())*time.Millisecond)
+	defer cancel()
+	if delay := o.delayMS(); delay > 0 {
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Duration(delay) * time.Millisecond):
+		}
+	}
+
+	var output ScreenshotResult
+	var jpeg []byte
+	if ctx.Err() == nil {
+		if err := checkRate(limiter, "screenshot"); err != nil {
+			output.Message = err.Error()
+		} else {
+			output, jpeg = takeScreenshot(ctx, o.screenshot())
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		header, _, _ := snapshotContextFailure(err)
+		output = ScreenshotResult{RetCode: header.RetCode, Message: header.Message}
+	}
+	if !output.OK {
+		output.Message += ". Input was sent. Inspect with screenshot before retrying input."
+		return nil, &output
+	}
+	return screenshotImage(jpeg), &output
+}

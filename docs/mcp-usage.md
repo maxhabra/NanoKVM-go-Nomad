@@ -139,6 +139,83 @@ The Go+ tracks its own USB writes. It cannot read the host's idle counter or
 see input from a keyboard or mouse connected directly to the host. A screenshot
 can coincide with a nudge. Use an absolute click when targeting a known point.
 
+### Visual feedback after input
+
+Add `"observe": {}` to `click_mouse`, `press_keys` or `type_text` to get a fresh
+JPEG of the full content area with the action result. Omit `observe` to keep
+the original response. This works with Memory Fabric disabled.
+
+Reuse a verified view while focus stays predictable. Request a new image after
+navigation, a focus change or an edit you need to check. For example, click a
+known point and inspect the new screen in one `click_mouse` call.
+
+```json
+{"button":"left","mode":"absolute","x":0.6,"y":0.4,"observe":{}}
+```
+
+For a dialog, allow time for it to appear after `press_keys`.
+
+```json
+{"keys":["ControlLeft","KeyO"],"observe":{"delayMs":350,"timeoutMs":2000}}
+```
+
+For a known field, inspect just that part of the screen after `type_text`.
+Adjust the rectangle to the actual field. The outer `delayMs` controls typing
+speed. The inner one applies once after the final key release.
+
+```json
+{
+  "text": "Montréal, Québec",
+  "delayMs": 30,
+  "observe": {"x":850,"y":420,"w":700,"h":100,"quality":90,"delayMs":100}
+}
+```
+
+| Integer in `observe` | Default | Meaning |
+| --- | ---: | --- |
+| `delayMs` | 150 | Wait after input, in milliseconds. Use `0` for immediate capture. |
+| `timeoutMs` | 2000 | Total observation time, 1–30000 ms. Must exceed the delay. Includes the delay, size probe and any capture retry. |
+| `quality` | 85 | JPEG quality, 1–100. |
+| `x`, `y` | 0 | Nonnegative pixel offsets from the content area's top left. Click coordinates remain normalized. |
+| `w`, `h` | 0 | Supply both positive dimensions for a crop. Leave all four coordinates at zero for the full view. |
+
+Invalid options fail before input. The observation clock starts when input
+finishes. Allow enough time on the client for typing **plus** observation.
+Capture uses `capture_fresh` and shares the `screenshot` rate limit. A crop
+can require a full-frame size probe. The encoder needs even boundaries and
+at least 32 pixels per dimension. Use the returned rectangle for the image
+that was actually captured.
+
+On a 4K display the Go+ encoder can reject a valid region, especially near
+the bottom or right edge. For that configuration error, the server crops
+the fresh size probe in software and returns its capture ID and timestamp.
+Only the cropped JPEG reaches the client. This can take longer than a
+hardware crop. The same fallback applies to standalone `screenshot`.
+
+**Read the two outcomes separately.** The usual `ok` or typing counts confirm
+dispatch. Check `structuredContent.observation.ok` for the image. On success,
+`content` contains the JPEG and `observation` includes the [screenshot metadata](#screenshot),
+including `captureId`, `capturedAt`, source dimensions, `content` and `capture`.
+The target may still be drawing the next screen. If the frame is too early,
+call `screenshot` again.
+
+If capture fails after dispatch, the action remains successful. For example,
+the relevant fields of a shortcut result might look like this.
+
+```json
+{
+  "ok": true,
+  "observation": {
+    "ok": false,
+    "retCode": -13,
+    "message": "snapshot timeout. Input was sent. Inspect with screenshot before retrying input."
+  }
+}
+```
+
+**Do not repeat the action to recover a missing image.** Inspect with
+`screenshot` first. If the entire connection timed out, dispatch is uncertain.
+
 ### `type_text`
 
 Types text using the target keyboard layout saved on the NanoKVM. Select
@@ -184,6 +261,7 @@ Fields:
 | --- | --- | --- | --- |
 | `text` | string | yes | Up to 1,024 Unicode code points. An unsupported character returns an error before any keys are sent. |
 | `delayMs` | integer | no | Delay between HID reports. Defaults to `30`. Clamped to `0..1000`. |
+| `observe` | object | no | [Inspect the screen after typing](#visual-feedback-after-input). |
 
 Result:
 
@@ -217,6 +295,7 @@ Fields:
 | --- | --- | --- | --- |
 | `keys` | string array | yes | KeyboardEvent.code-style key names. |
 | `holdMs` | integer | no | Hold time in milliseconds. Defaults to `50`. Clamped to `0..1000`. |
+| `observe` | object | no | [Inspect the screen after key release](#visual-feedback-after-input). |
 
 Result:
 
@@ -307,6 +386,7 @@ If the target is an iPhone, right-click once before the first click.
 | `x` | number | absolute only | Normalized horizontal position, `0.0..1.0` inclusive. |
 | `y` | number | absolute only | Normalized vertical position, `0.0..1.0` inclusive. |
 | `coordinateSpace` | string | optional for absolute only | `content` (default) or `source`. See [coordinate mapping](#coordinate-space-and-portal-cropping) for crops. |
+| `observe` | object | no | [Inspect the screen after the last click](#visual-feedback-after-input). |
 
 Zero is a valid coordinate. The server rejects blank button names, missing axes,
 `null`, coordinates outside the normalized range and unknown coordinate spaces.
@@ -343,6 +423,20 @@ For device-side evidence, start the [input router trace](input-router.md#debuggi
 before testing and check the AI session between the two valid clicks.
 There should be no pointer reports for the rejected call. Check for missing
 sequence numbers and dropped records before drawing conclusions from silence.
+
+#### Verify visual feedback on the same test screen
+
+1. Reset with **R**, select **B**, then use the [observed click example](#visual-feedback-after-input).
+   Check the returned image for one click on B.
+2. Call `press_keys` with `{"keys":["KeyT"],"observe":{}}`. The blank text
+   field should have focus. Type sample text with `type_text` and request a crop
+   around the field. Check the visible characters against the requested text.
+3. Call `press_keys` with `{"keys":["Enter"],"observe":{"delayMs":700}}`.
+   The counter changes from **Pending · 1** to **Done · 1** after 500 ms.
+4. To exercise a short timeout, send Enter once more with
+   `"observe":{"delayMs":0,"timeoutMs":1}`. If capture times out, check
+   `observation.ok` and use `screenshot` after 500 ms. Expect **Done · 2**.
+   Press **Esc** to clear the field and return to the event log.
 
 ### `scroll_mouse`
 

@@ -92,6 +92,18 @@
   th, td { border-bottom: 1px solid var(--line); height: 4.3vh; }
   th { color: #50627a; }
   #empty { color: #50627a; text-align: center; margin: 5vh 0 0; }
+  #sample {
+    display: block;
+    width: 100%;
+    margin: 2vh 0;
+    padding: 1vh 1vw;
+    border: 2px solid var(--a);
+    border-radius: .4rem;
+    font: 1.3rem var(--mono);
+    user-select: text;
+  }
+  #feedback { color: var(--b); font-weight: bold; }
+  #feedback.pending { color: #a64011; }
   @media (max-aspect-ratio: 6/5) {
     :root { font-size: 1.8vw; }
     aside { padding: 2vw 1vw; }
@@ -127,16 +139,25 @@
     <kbd>N</kbd> No clicks<br>
     <kbd>E</kbd> Either target<br>
     <kbd>R</kbd> Reset counts<br>
+    <kbd>T</kbd> Text test<br>
     <kbd>S</kbd> Save JSON
   </footer>
 </aside>
-<section>
+<section id="events">
   <header><h2>Recent events</h2><small>Newest first · CSS pixels</small></header>
   <table>
     <thead><tr><th>Time (UTC)</th><th>Event</th><th>Button</th><th>Target</th><th>X</th><th>Y</th><th>Expected</th></tr></thead>
     <tbody id="log"></tbody>
   </table>
   <p id="empty">Waiting for mouse input</p>
+</section>
+<section id="typing" hidden>
+  <header><h2><label for="sample">Text test</label></h2><small>Esc returns to events</small></header>
+  <input id="sample" autocomplete="off" spellcheck="false" placeholder="Type sample text here">
+  <div class="row">
+    <span>Enter starts a 500 ms delay</span>
+    <output id="feedback" aria-live="polite">Ready</output>
+  </div>
 </section>
 <div id="mark" hidden></div>
 <script>
@@ -206,10 +227,45 @@
     byId('viewport').textContent = innerWidth + ' × ' + innerHeight + ' · DPR ' + devicePixelRatio;
   }
 
+  // Keep sample text out of the saved event log. Each Enter visibly counts
+  // once, even if a second press arrives before the delayed update.
+  const sample = byId('sample');
+  const feedback = byId('feedback');
+  let presses = 0;
+  let timer;
+  function textTest(open) {
+    clearTimeout(timer);
+    byId('events').hidden = open;
+    byId('typing').hidden = !open;
+    sample.value = '';
+    presses = 0;
+    feedback.textContent = 'Ready';
+    feedback.classList.remove('pending');
+    if (open) sample.focus();
+    else sample.blur();
+  }
+
   // Keyboard controls keep the whole viewport available for test clicks.
   addEventListener('keydown', event => {
     if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (!byId('typing').hidden) {
+      if (event.key === 'Escape') textTest(false);
+      if (event.key === 'Enter' && event.target === sample) {
+        clearTimeout(timer);
+        feedback.textContent = 'Pending · ' + ++presses;
+        feedback.classList.add('pending');
+        timer = setTimeout(() => {
+          feedback.textContent = 'Done · ' + presses;
+          feedback.classList.remove('pending');
+        }, 500);
+      }
+      return;
+    }
     const key = event.key.toLowerCase();
+    if (key === 't') {
+      event.preventDefault();
+      textTest(true);
+    }
     if (Object.hasOwn(expectations, key)) {
       expected = expectations[key];
       byId('expected').textContent = expected;
