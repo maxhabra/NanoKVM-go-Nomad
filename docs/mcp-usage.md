@@ -130,10 +130,22 @@ memory/OCR calls keep their existing JSON text content and structured-result con
 
 ### `type_text`
 
-Types literal text using the target keyboard layout saved on the NanoKVM. Select
-**Keyboard → Keyboards → language → layout** to match the target's active PC
+Types text using the target keyboard layout saved on the NanoKVM. Select
+**Keyboard → Keyboards → language → layout** to match the target's active physical keyboard
 layout. English (US) is the default. Web Paste uses the same setting. Keep Caps Lock off.
 A newline sends Enter and a tab sends Tab.
+
+Canadian French and Canadian Multilingual Standard use different keystrokes.
+For `C'est l’été.`, the latter uses Right Ctrl+Shift+B for `’`. Select it only
+when Right Ctrl selects that character group on the target.
+The client OS has no effect on which layout Nomad uses.
+
+**Additional Compatability** below the current keyboard is enabled by default for
+both Web Paste and MCP. If the layout lacks the original, Nomad can substitute
+straight quotes, ASCII hyphens, three periods or ordinary spaces for typographic
+quotes, en/em dashes, ellipses or non-breaking spaces. Clear the checkbox for exact
+text. If any character still cannot be typed, the error lists all unsupported
+Unicode values and no keys are sent.
 
 Russian uses the standard Windows ЙЦУКЕН keyboard. Persian and Persian (Standard,
 ISIRI 9147) are separate Windows layouts. These profiles reject characters unavailable
@@ -170,6 +182,10 @@ Result:
   "skippedCount": 0
 }
 ```
+
+`typed` counts input code points. If substitutions occurred, `replacedCount`
+reports the number of input characters changed. A single ellipsis expanded to
+three periods counts as one replacement.
 
 ### `press_keys`
 

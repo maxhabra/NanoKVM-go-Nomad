@@ -332,6 +332,8 @@ const nl = {
       layouts: 'Toetsenborden',
       currentKeyboard: 'Huidig toetsenbord',
       virtual: 'Virtueel toetsenbord tonen',
+      additionalCompatibility: 'Extra compatibiliteit',
+      punctuationReplaced: 'Aantal tekens vervangen voor compatibiliteit ({{total}})',
       canadianMultilingual: 'Canadees meertalig standaard',
       layoutError: 'De toetsenbordindeling van het doelapparaat is niet toegankelijk.',
       swapCommandCtrl: 'Cmd en Ctrl omwisselen',

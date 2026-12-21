@@ -322,6 +322,8 @@ const vi = {
       layouts: 'Bàn phím',
       currentKeyboard: 'Bàn phím hiện tại',
       virtual: 'Hiện bàn phím ảo',
+      additionalCompatibility: 'Khả năng tương thích bổ sung',
+      punctuationReplaced: 'Đã thay thế {{total}} ký tự để đảm bảo tương thích',
       canadianMultilingual: 'Chuẩn đa ngôn ngữ Canada',
       layoutError: 'Không thể truy cập bố cục bàn phím của thiết bị đích.',
       swapCommandCtrl: 'Hoán đổi Cmd và Ctrl',

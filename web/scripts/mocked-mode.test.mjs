@@ -317,6 +317,36 @@ test('mocked development requires both Vite development and mocked mode', () => 
   assert.equal(modules.isMockedDevelopment('production', false), false);
 });
 
+test('English and French menus expose only the supported keyboard layouts', async () => {
+  const { keyboardLayoutGroups } = await vite.ssrLoadModule('/src/lib/keyboard-layouts.ts');
+  assert.deepEqual(keyboardLayoutGroups.en, ['en-US', 'en-GB']);
+  assert.deepEqual(keyboardLayoutGroups.fr, ['fr-CA', 'fr-FR', 'fr-CA-multilingual']);
+});
+
+test('keyboard compatibility starts enabled and persists independently of the layout', async () => {
+  const { hubs } = installHandlers();
+  const layout = `${origin}/api/hid/keyboard-layout`;
+  const toggle = `${origin}/api/hid/compatible-punctuation`;
+  const post = (url, body) => fetchJson(url, { method: 'POST', body: JSON.stringify(body) });
+  try {
+    assert.equal((await fetchJson(layout)).data.compatiblePunctuation, true);
+    assert.equal((await post(toggle, { enabled: false })).code, 0);
+    assert.equal((await post(layout, { layout: 'fr-CA' })).code, 0);
+    assert.equal((await post(toggle, {})).code, -1);
+    assert.deepEqual((await fetchJson(layout)).data, {
+      layout: 'fr-CA',
+      compatiblePunctuation: false
+    });
+    assert.equal((await post(toggle, { enabled: true })).code, 0);
+    assert.deepEqual((await fetchJson(layout)).data, {
+      layout: 'fr-CA',
+      compatiblePunctuation: true
+    });
+  } finally {
+    hubs.dispose();
+  }
+});
+
 test('pointer mode mock exposes an authoritative HID2 profile and strict mutation', async () => {
   const { state, hubs } = installHandlers();
 

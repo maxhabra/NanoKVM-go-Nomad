@@ -58,30 +58,30 @@ func (r *Remote) releaseInput() {
 	}
 }
 
-func (r *Remote) TypeText(text string, delay time.Duration) error {
+func (r *Remote) TypeText(text string, delay time.Duration) (int, error) {
 	layout, err := keyboardlayout.Load(r.keyboardLayoutPath)
 	if err != nil {
-		return fmt.Errorf("load target keyboard layout: %w", err)
+		return 0, fmt.Errorf("load target keyboard layout: %w", err)
 	}
-	strokes, err := layout.Encode(text)
+	plan, err := layout.Plan(text)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	r.hidMu.Lock()
 	defer r.hidMu.Unlock()
 	defer r.releaseInput()
-	for _, stroke := range strokes {
+	for _, stroke := range plan.Strokes {
 		for _, report := range [][]byte{stroke.Report(), keyUpReport} {
 			if err := r.hid.WriteKeyboardReport(report); err != nil {
-				return err
+				return 0, err
 			}
 			if delay > 0 {
 				time.Sleep(delay)
 			}
 		}
 	}
-	return nil
+	return plan.ReplacedCount, nil
 }
 
 func (r *Remote) PressKeys(keys []string, hold time.Duration) error {

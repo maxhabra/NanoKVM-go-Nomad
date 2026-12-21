@@ -4,8 +4,22 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
+
+func TestEnglishAndFrenchLayouts(t *testing.T) {
+	want := map[string]bool{"en-US": true, "en-GB": true, "fr-CA": true, "fr-FR": true, "fr-CA-multilingual": true}
+	got := make(map[string]bool)
+	for id := range layouts {
+		if strings.HasPrefix(id, "en-") || strings.HasPrefix(id, "fr-") {
+			got[id] = true
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("English and French layouts: got %v, want %v", got, want)
+	}
+}
 
 func TestCanadianPunctuation(t *testing.T) {
 	tests := []struct {
@@ -94,5 +108,79 @@ func TestNonLatinProfiles(t *testing.T) {
 	want, _ := layouts[Default].Encode("vuc7389 vuc4e2d vuc0023 ")
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("Pinyin Unicode sequence: %v, %v", got, err)
+	}
+}
+
+func TestNativeCanadianLayers(t *testing.T) {
+	for _, tc := range []struct {
+		id, text string
+		want     []Stroke
+	}{
+		{"fr-CA-multilingual", "'’‘“”œŒ→", []Stroke{
+			{2, 54}, {18, 5}, {18, 25}, {16, 25}, {16, 5}, {16, 8}, {18, 8}, {16, 12},
+		}},
+		// Direct é/ç and ordinary space must win over alternative group strokes.
+		{"fr-CA-multilingual", "éç €", []Stroke{{0, 56}, {0, 48}, {0, 44}, {64, 8}}},
+		{"fr-CA-multilingual", "áŐč", []Stroke{
+			{16, 51}, {0, 4}, {18, 51}, {2, 18}, {18, 52}, {0, 6},
+		}},
+	} {
+		got, err := layouts[tc.id].Encode(tc.text)
+		if err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s %q: got %v, %v, want %v", tc.id, tc.text, got, err, tc.want)
+		}
+	}
+}
+
+func TestNativePasteExactCharacters(t *testing.T) {
+	for _, text := range []string{"C'est déjà l'été.", "C’est déjà l’été.", "C'est l’été.", "Un cœur"} {
+		if _, err := layouts["fr-CA-multilingual"].Encode(text); err != nil {
+			t.Errorf("%q: %v", text, err)
+		}
+	}
+	// A horizontal bar (U+2015) must never stand in for an em dash (U+2014).
+	for _, tc := range []struct{ id, text string }{
+		{"fr-CA", "C'est l’été."}, {"en-US", "a’b"},
+		{"fr-CA-multilingual", "a―—b"}, {"fr-CA-multilingual", "Avant → après 🙂"},
+	} {
+		if got, err := layouts[tc.id].Encode(tc.text); err == nil || len(got) != 0 {
+			t.Errorf("%s %q: expected rejection without strokes, got %v, %v", tc.id, tc.text, got, err)
+		}
+	}
+}
+
+// A shifted run or an overlapping dead key can silently produce the wrong
+// character even if every Encode call succeeds.
+func TestNativeKeyTables(t *testing.T) {
+	for id := range nativeLayers {
+		p := profiles[id]
+		direct := map[Stroke]rune{}
+		for _, run := range p.direct {
+			for offset, char := range []rune(run.characters) {
+				key := Stroke{run.modifiers, run.firstCode + byte(offset)}
+				if prev, ok := direct[key]; ok {
+					t.Errorf("%s: %v maps to both %U and %U", id, key, prev, char)
+				}
+				direct[key] = char
+				got := layouts[id].keys[char]
+				if len(got) != 1 || got[0] != key {
+					t.Errorf("%s: %U lost direct stroke %v", id, char, key)
+				}
+			}
+		}
+		for _, accent := range p.accents {
+			if char, ok := direct[accent.stroke]; ok {
+				t.Errorf("%s: %v is both a dead key and %U", id, accent.stroke, char)
+			}
+			bases, outputs := []rune(accent.bases), []rune(accent.outputs)
+			if len(bases) != len(outputs) {
+				t.Fatalf("%s: unpaired accents on %v", id, accent.stroke)
+			}
+			for i, base := range bases {
+				if len(layouts[id].keys[base]) != 1 || len(layouts[id].keys[outputs[i]]) == 0 {
+					t.Errorf("%s: unreachable combination %v + %U", id, accent.stroke, base)
+				}
+			}
+		}
 	}
 }

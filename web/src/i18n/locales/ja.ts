@@ -330,6 +330,8 @@ const ja = {
       layouts: 'キーボード',
       currentKeyboard: '現在のキーボード',
       virtual: '仮想キーボードを表示',
+      additionalCompatibility: '互換性を拡張',
+      punctuationReplaced: '互換性のため {{total}} 文字を置換しました',
       canadianMultilingual: 'カナダ多言語標準',
       layoutError: '対象機器のキーボード配列にアクセスできません。',
       swapCommandCtrl: 'Cmd と Ctrl を入れ替える',

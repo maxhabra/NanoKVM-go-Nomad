@@ -12,10 +12,12 @@ This repository contains the source and offline builds for the **Go+ running fir
 
 - **USB webcam sharing.** Present a browser camera to the workstation as a 720p USB webcam. The stream adapts to the available upload bandwidth and reports live delivery statistics.
 - **Target keyboard layouts.** Choose from 11 layouts for dashboard Paste and MCP text entry, including Canadian French, Canadian Multilingual Standard and Microsoft Pinyin.
+- **[Additional Compatability](#additional-compatability).** Web Paste and MCP can substitute common punctuation and spaces that the selected keyboard layout cannot type. This setting is on by default for all 11 layouts.
 - **USB endpoint management.** See how many of the Go+’s seven USB IN endpoints are available. The mouse uses one endpoint by default.
 
 ## Improvements
 
+- **[Keyboard input](#keyboard-and-mcp).** Canadian Multilingual Standard now types curly quotes, `œ` and more accented letters directly. If a message still contains unsupported characters, Nomad lists all their Unicode values before sending any keys.
 - **Menu bar.** Click an icon for its everyday action and hover for secondary controls. Active icons show what is running. Screen brings view-only mode, cropping and EDID selection together.
 - **Activate on Connect.** Set up each browser to start audio playback, microphone sharing, webcam sharing or Mouse Jiggler independently when it connects.
 - **[Mouse Jiggler](#mouse-jiggler).** Set a timer down to the second, then pause and resume it from the menu bar. Movement adapts to whether someone is viewing the desktop.
@@ -106,13 +108,38 @@ Under **Keyboard → Keyboards**, select the layout active on the workstation an
 | Language | Target layouts |
 | --- | --- |
 | English | US (default), UK |
-| French | Canada, Canadian Multilingual Standard, France |
+| French | Canada, France, Canadian Multilingual Standard |
 | German and Spanish | Germany, Spain |
 | Chinese | Simplified Chinese · Microsoft Pinyin |
 | Russian | Standard Windows ЙЦУКЕН |
 | Persian | Persian, Persian (Standard, ISIRI 9147) |
 
-Both text-entry paths accept up to 1,024 characters per request and validate the entire string before typing. An unsupported character produces an error before the first keystroke. A newline sends Enter and a tab sends Tab. The Pinyin profile requires Microsoft Pinyin in Chinese mode with Full Pinyin and V-mode enabled on the workstation. It can enter mixed Chinese and Latin text using printable characters in the Unicode Basic Multilingual Plane.
+Match the **physical keyboard layout on the target**, including on phones and tablets. The keyboard on the computer running the browser can differ. Nomad never switches the target layout.
+
+- **Canadian French** uses AltGr+2 for `@`. It has a straight apostrophe `'` and no native `’`.
+- **Canadian Multilingual Standard** uses Shift+2 for `@`. Select it when Right Ctrl selects the extra character group. Right Ctrl+Shift+B produces `’`, so `C'est l’été.` keeps both apostrophes. This layout cannot type an exact em dash or emoji.
+
+#### Additional Compatability
+
+Open **Keyboard → Keyboards** to find **Additional Compatability** directly below the current layout. The Go+ remembers this setting across layout changes and restarts. It applies to **Keyboard → Paste** and MCP `type_text`.
+
+Nomad tries the original character first. With the checkbox selected (the default), it tries these substitutions only when the selected layout can type the replacement.
+
+| Unsupported character | Replacement |
+| --- | --- |
+| `‘` `’` `‚` | Straight apostrophe `'` |
+| `“` `”` `„` | Straight double quote `"` |
+| En dash `–` or em dash `—` | Hyphen `-` |
+| Ellipsis `…` | Three periods `...` |
+| Non-breaking space (U+00A0) or narrow non-breaking space (U+202F) | Ordinary space |
+
+For example, paste `C’est déjà l’été.` with **Canadian French** selected. Nomad types `C'est déjà l'été.` and reports two replacements. **Canadian Multilingual Standard** preserves both curly apostrophes. Web Paste shows the replacement count in a notification. MCP returns it as `replacedCount`.
+
+**Clear the checkbox for passwords, commands or other text that must match exactly.** If the selected layout cannot type a character, Nomad rejects the whole message before typing.
+
+#### Input limits and MCP setup
+
+Both text-entry paths accept up to 1,024 characters per request and validate the entire string before typing. If any characters remain unsupported, Nomad lists their Unicode values and sends no keys. A newline sends Enter and a tab sends Tab. The Pinyin profile requires Microsoft Pinyin in Chinese mode with Full Pinyin and V-mode enabled on the workstation. It can enter mixed Chinese and Latin text using printable characters in the Unicode Basic Multilingual Plane.
 
 Sipeed provides the optional MCP service for screen capture and input. Enable **Settings → AI → MCP Service** and connect your client to `https://<device>/api/mcp` with the generated API key. Nomad’s `type_text` uses the saved layout. Use `press_keys` for physical key combinations. Memory and OCR tools require the separate **Memory Fabric** setting. [MCP setup, tools and examples](docs/mcp-usage.md)
 

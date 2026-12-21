@@ -334,6 +334,8 @@ const de = {
       layouts: 'Tastaturen',
       currentKeyboard: 'Aktuelle Tastatur',
       virtual: 'Virtuelle Tastatur anzeigen',
+      additionalCompatibility: 'Erweiterte Kompatibilität',
+      punctuationReplaced: 'Aus Kompatibilitätsgründen ersetzte Zeichen ({{total}})',
       canadianMultilingual: 'Kanadisch (mehrsprachiger Standard)',
       layoutError: 'Auf die Tastaturbelegung des Zielgeräts konnte nicht zugegriffen werden.',
       swapCommandCtrl: 'Cmd und Strg vertauschen',

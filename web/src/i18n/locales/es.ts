@@ -332,6 +332,8 @@ const es = {
       layouts: 'Teclados',
       currentKeyboard: 'Teclado actual',
       virtual: 'Mostrar teclado virtual',
+      additionalCompatibility: 'Compatibilidad adicional',
+      punctuationReplaced: 'Caracteres sustituidos por compatibilidad ({{total}})',
       canadianMultilingual: 'Canadiense multilingüe estándar',
       layoutError: 'No se pudo acceder a la distribución del teclado de destino.',
       swapCommandCtrl: 'Intercambiar Cmd y Ctrl',

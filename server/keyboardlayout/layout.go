@@ -38,14 +38,22 @@ type profile struct {
 }
 
 type Layout struct {
-	ID   string
-	keys map[rune][]Stroke
+	ID                    string
+	CompatiblePunctuation bool
+	keys                  map[rune][]Stroke
 }
 
 var layouts = make(map[string]Layout)
 var usLabels = make(map[Stroke]string)
 
 func init() {
+	// Merge native layers once to keep generated CLDR data reproducible.
+	for id, layer := range nativeLayers {
+		base := profiles[id]
+		base.direct = append(base.direct, layer.direct...)
+		base.accents = append(base.accents, layer.accents...)
+		profiles[id] = base
+	}
 	for id, profile := range profiles {
 		keys := map[rune][]Stroke{'\n': {{0, 40}}, '\t': {{0, 43}}}
 		for _, run := range profile.direct {
@@ -78,41 +86,106 @@ func Lookup(id string) (Layout, bool) {
 	return layout, ok
 }
 
+// Keep the plain layout ID readable by older builds and layout-only clients.
+func PunctuationPath(layoutPath string) string {
+	return layoutPath + ".compatible-punctuation"
+}
+
 func Load(path string) (Layout, error) {
+	id := Default
 	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return layouts[Default], nil
-	}
-	if err != nil {
+	if err == nil {
+		id = strings.TrimSpace(string(data))
+	} else if !os.IsNotExist(err) {
 		return Layout{}, err
 	}
-	layout, ok := Lookup(strings.TrimSpace(string(data)))
+	layout, ok := Lookup(id)
 	if !ok {
 		return Layout{}, fmt.Errorf("unknown saved keyboard layout")
+	}
+	// New and upgraded devices use the fallback unless explicitly disabled.
+	layout.CompatiblePunctuation = true
+	data, err = os.ReadFile(PunctuationPath(path))
+	if err == nil {
+		layout.CompatiblePunctuation = strings.TrimSpace(string(data)) == "true"
+	} else if !os.IsNotExist(err) {
+		return Layout{}, err
 	}
 	return layout, nil
 }
 
-// Encode validates the entire string before the caller sends any keyboard reports.
+// Only use these substitutions when the active layout lacks the original.
+var compatiblePunctuation = map[rune]string{
+	'‘': "'", '’': "'", '‚': "'",
+	'“': "\"", '”': "\"", '„': "\"",
+	'–': "-", '—': "-", '…': "...",
+	'\u00a0': " ", '\u202f': " ",
+}
+
+type TextPlan struct {
+	Strokes       []Stroke
+	ReplacedCount int // Number of input characters replaced, even when one expands to three.
+}
+
 func (l Layout) Encode(text string) ([]Stroke, error) {
-	var strokes []Stroke
+	plan, err := l.Plan(text)
+	return plan.Strokes, err
+}
+
+// Plan validates the entire string before the caller sends any keyboard reports.
+func (l Layout) Plan(text string) (TextPlan, error) {
+	var plan TextPlan
+	var unsupported []string
+	seen := make(map[rune]bool)
 	for _, char := range strings.ReplaceAll(text, "\r\n", "\n") {
-		if l.ID == microsoftPinyin && char != '\n' && char != '\t' {
-			// Encode punctuation and Latin letters too: literal US key presses can
-			// start a composition or turn into full-width punctuation in Chinese mode.
-			if char > 0xffff || !unicode.IsPrint(char) {
-				return nil, fmt.Errorf("Microsoft Pinyin V-mode cannot type %U with this profile", char)
-			}
-			for _, key := range fmt.Sprintf("vuc%04x ", char) {
-				strokes = append(strokes, l.keys[key][0])
-			}
+		if l.appendNative(&plan, char) {
 			continue
 		}
-		keys := l.keys[char]
-		if len(keys) == 0 {
-			return nil, fmt.Errorf("keyboard layout %s cannot type %U", l.ID, char)
+		if l.CompatiblePunctuation && l.appendReplacement(&plan, char) {
+			plan.ReplacedCount++
+			continue
 		}
-		strokes = append(strokes, keys...)
+		if !seen[char] {
+			seen[char] = true
+			unsupported = append(unsupported, fmt.Sprintf("%U", char))
+		}
 	}
-	return strokes, nil
+	if len(unsupported) != 0 {
+		codes := strings.Join(unsupported, ", ")
+		if l.ID == microsoftPinyin {
+			return TextPlan{}, fmt.Errorf("Microsoft Pinyin V-mode cannot type %s with this profile", codes)
+		}
+		return TextPlan{}, fmt.Errorf("keyboard layout %s cannot type %s", l.ID, codes)
+	}
+	return plan, nil
+}
+
+func (l Layout) appendReplacement(plan *TextPlan, char rune) bool {
+	replacement, ok := compatiblePunctuation[char]
+	if !ok {
+		return false
+	}
+	for _, substitute := range replacement {
+		if !l.appendNative(plan, substitute) {
+			return false
+		}
+	}
+	return true
+}
+
+func (l Layout) appendNative(plan *TextPlan, char rune) bool {
+	if l.ID == microsoftPinyin && char != '\n' && char != '\t' {
+		// Literal US key presses can start an IME composition or turn into
+		// full-width punctuation. Use V-mode for replacements as well.
+		if char > 0xffff || !unicode.IsPrint(char) {
+			return false
+		}
+		for _, key := range fmt.Sprintf("vuc%04x ", char) {
+			plan.Strokes = append(plan.Strokes, l.keys[key][0])
+		}
+		return true
+	}
+	keys := l.keys[char]
+	plan.Strokes = append(plan.Strokes, keys...)
+	return len(keys) != 0
 }

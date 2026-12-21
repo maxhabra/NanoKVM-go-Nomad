@@ -18,6 +18,7 @@ func hidRouter(r *gin.Engine) {
 
 	api.GET("/hid/keyboard-layout", service.GetKeyboardLayout)
 	api.POST("/hid/keyboard-layout", service.SetKeyboardLayout)
+	api.POST("/hid/compatible-punctuation", service.SetCompatiblePunctuation)
 
 	api.GET("/hid/shortcuts", service.GetShortcuts)     // get shortcuts
 	api.POST("/hid/shortcut", service.AddShortcut)      // add shortcut

@@ -247,6 +247,7 @@ export type MockState = {
       error: string;
     };
     keyboardLayout: string;
+    compatiblePunctuation: boolean;
     leaderKey: string;
     shortcuts: Array<{ id: string; keys: string[] }>;
   };
@@ -581,6 +582,7 @@ export function createMockState(): MockState {
         error: ''
       },
       keyboardLayout: 'en-US',
+      compatiblePunctuation: true,
       leaderKey: 'MetaLeft',
       shortcuts: []
     },

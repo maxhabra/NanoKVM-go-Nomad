@@ -327,6 +327,8 @@ const pl = {
       layouts: 'Klawiatury',
       currentKeyboard: 'Aktualna klawiatura',
       virtual: 'Pokaż klawiaturę wirtualną',
+      additionalCompatibility: 'Dodatkowa zgodność',
+      punctuationReplaced: 'Liczba znaków zastąpionych dla zgodności ({{total}})',
       canadianMultilingual: 'Kanadyjski wielojęzyczny standardowy',
       layoutError: 'Nie można uzyskać dostępu do układu klawiatury urządzenia docelowego.',
       swapCommandCtrl: 'Zamień Cmd i Ctrl',

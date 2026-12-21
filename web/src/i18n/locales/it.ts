@@ -329,6 +329,8 @@ const it = {
       layouts: 'Tastiere',
       currentKeyboard: 'Tastiera attuale',
       virtual: 'Mostra tastiera virtuale',
+      additionalCompatibility: 'Compatibilità aggiuntiva',
+      punctuationReplaced: 'Caratteri sostituiti per compatibilità ({{total}})',
       canadianMultilingual: 'Canadese multilingue standard',
       layoutError: 'Impossibile accedere al layout di tastiera del dispositivo di destinazione.',
       swapCommandCtrl: 'Scambia Cmd e Ctrl',

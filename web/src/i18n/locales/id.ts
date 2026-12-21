@@ -330,6 +330,8 @@ const id = {
       layouts: 'Papan ketik',
       currentKeyboard: 'Papan ketik aktif',
       virtual: 'Tampilkan papan ketik virtual',
+      additionalCompatibility: 'Kompatibilitas tambahan',
+      punctuationReplaced: 'Jumlah karakter yang diganti untuk kompatibilitas ({{total}})',
       canadianMultilingual: 'Standar multibahasa Kanada',
       layoutError: 'Tata letak papan ketik perangkat tujuan tidak dapat diakses.',
       swapCommandCtrl: 'Tukar Cmd dan Ctrl',

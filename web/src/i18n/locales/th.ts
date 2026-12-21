@@ -322,6 +322,8 @@ const th = {
       layouts: 'แป้นพิมพ์',
       currentKeyboard: 'แป้นพิมพ์ปัจจุบัน',
       virtual: 'แสดงแป้นพิมพ์เสมือน',
+      additionalCompatibility: 'เพิ่มความเข้ากันได้',
+      punctuationReplaced: 'แทนที่อักขระ {{total}} ตัวเพื่อความเข้ากันได้',
       canadianMultilingual: 'มาตรฐานแคนาดาหลายภาษา',
       layoutError: 'ไม่สามารถเข้าถึงผังแป้นพิมพ์ของอุปกรณ์ปลายทางได้',
       swapCommandCtrl: 'สลับ Cmd และ Ctrl',

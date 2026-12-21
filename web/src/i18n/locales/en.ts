@@ -325,6 +325,8 @@ const en = {
       layouts: 'Keyboards',
       currentKeyboard: 'Current keyboard',
       virtual: 'Show virtual keyboard',
+      additionalCompatibility: 'Additional Compatability',
+      punctuationReplaced: 'Characters replaced for compatibility ({{total}})',
       canadianMultilingual: 'Canadian Multilingual Standard',
       layoutError: 'Unable to access the target keyboard layout.',
       swapCommandCtrl: 'Swap Cmd and Ctrl',

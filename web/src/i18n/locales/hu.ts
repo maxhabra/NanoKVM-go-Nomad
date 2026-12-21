@@ -332,6 +332,8 @@ const hu = {
       layouts: 'Billentyűzetek',
       currentKeyboard: 'Jelenlegi billentyűzet',
       virtual: 'Virtuális billentyűzet megjelenítése',
+      additionalCompatibility: 'Kibővített kompatibilitás',
+      punctuationReplaced: 'Kompatibilitás miatt lecserélt karakterek száma ({{total}})',
       canadianMultilingual: 'Kanadai többnyelvű szabványos',
       layoutError: 'A céleszköz billentyűzetkiosztása nem érhető el.',
       swapCommandCtrl: 'Cmd és Ctrl felcserélése',

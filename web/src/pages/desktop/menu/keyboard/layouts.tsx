@@ -1,10 +1,10 @@
 import { useRef, useState } from 'react';
-import { message } from 'antd';
+import { Checkbox, message } from 'antd';
 import clsx from 'clsx';
 import { CheckIcon, ChevronRightIcon, KeyboardIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
-import { getKeyboardLayout, setKeyboardLayout } from '@/api/hid.ts';
+import { getKeyboardLayout, setCompatiblePunctuation, setKeyboardLayout } from '@/api/hid.ts';
 import { keyboardLayoutGroups, type KeyboardLayout } from '@/lib/keyboard-layouts.ts';
 import { MenuSubmenu } from '@/components/menu-item.tsx';
 import { ButtonBase } from '@/components/ui/button-base.tsx';
@@ -27,6 +27,7 @@ const popover = {
 export const KeyboardLayouts = () => {
   const { t, i18n } = useTranslation();
   const [selected, setSelected] = useState<KeyboardLayout>();
+  const [compatible, setCompatible] = useState<boolean>();
   const [saving, setSaving] = useState(false);
   const revision = useRef(0);
   const locale = i18n.language === 'cz' ? 'cs' : i18n.language.replace('_', '-');
@@ -51,12 +52,31 @@ export const KeyboardLayouts = () => {
     try {
       const rsp = await getKeyboardLayout();
       if (rsp.code !== 0) throw new Error(rsp.msg);
-      if (revision.current === request) setSelected(rsp.data.layout);
+      if (revision.current === request) {
+        setSelected(rsp.data.layout);
+        setCompatible(rsp.data.compatiblePunctuation);
+      }
     } catch {
       if (revision.current === request) {
         setSelected(undefined);
+        setCompatible(undefined);
         message.error(t('keyboard.layoutError'));
       }
+    }
+  }
+
+  async function updateCompatibility(enabled: boolean) {
+    if (saving) return;
+    ++revision.current;
+    setSaving(true);
+    try {
+      const rsp = await setCompatiblePunctuation(enabled);
+      if (rsp.code !== 0) throw new Error(rsp.msg);
+      setCompatible(rsp.data.compatiblePunctuation);
+    } catch {
+      message.error(t('keyboard.layoutError'));
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -84,6 +104,16 @@ export const KeyboardLayouts = () => {
         >
           <div className="text-xs text-neutral-400">{t('keyboard.currentKeyboard')}</div>
           <div className="font-medium text-green-400">{layoutName(selected)}</div>
+          {compatible !== undefined && (
+            <Checkbox
+              className="mt-2 text-neutral-200"
+              checked={compatible}
+              disabled={saving}
+              onChange={(event) => updateCompatibility(event.target.checked)}
+            >
+              {t('keyboard.additionalCompatibility')}
+            </Checkbox>
+          )}
         </div>
       )}
       <VirtualKeyboard />

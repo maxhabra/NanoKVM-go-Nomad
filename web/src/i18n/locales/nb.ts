@@ -330,6 +330,8 @@ const nb = {
       layouts: 'Tastaturer',
       currentKeyboard: 'Gjeldende tastatur',
       virtual: 'Vis virtuelt tastatur',
+      additionalCompatibility: 'Utvidet kompatibilitet',
+      punctuationReplaced: 'Antall tegn erstattet av hensyn til kompatibilitet ({{total}})',
       canadianMultilingual: 'Kanadisk flerspråklig standard',
       layoutError: 'Fikk ikke tilgang til tastaturoppsettet på målenheten.',
       swapCommandCtrl: 'Bytt Cmd og Ctrl',

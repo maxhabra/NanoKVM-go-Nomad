@@ -801,7 +801,15 @@ export function createDeviceHandlers(origin: string, state: MockState) {
       return ok({ gop: state.stream.gop });
     }),
 
-    http.get(`${origin}/api/hid/keyboard-layout`, () => ok({ layout: state.hid.keyboardLayout })),
+    http.get(`${origin}/api/hid/keyboard-layout`, () =>
+      ok({ layout: state.hid.keyboardLayout, compatiblePunctuation: state.hid.compatiblePunctuation })
+    ),
+    http.post(`${origin}/api/hid/compatible-punctuation`, async ({ request }) => {
+      const enabled = readBoolean(await readJsonObject(request), 'enabled');
+      if (enabled === null) return fail(-1, 'invalid punctuation setting', {});
+      state.hid.compatiblePunctuation = enabled;
+      return ok({ compatiblePunctuation: enabled });
+    }),
     http.post(`${origin}/api/hid/keyboard-layout`, async ({ request }) => {
       const layout = readString(await readJsonObject(request), 'layout');
       if (!layout || !Object.values(keyboardLayoutGroups).flat().some((id) => layout === id)) {

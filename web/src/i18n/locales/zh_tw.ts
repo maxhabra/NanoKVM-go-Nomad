@@ -305,6 +305,8 @@ const zh_tw = {
       layouts: '鍵盤',
       currentKeyboard: '目前的鍵盤',
       virtual: '顯示虛擬鍵盤',
+      additionalCompatibility: '增強相容性',
+      punctuationReplaced: '已為相容性替換 {{total}} 個字元',
       canadianMultilingual: '加拿大多語言標準',
       layoutError: '無法存取目標裝置的鍵盤配置。',
       swapCommandCtrl: '交換 Cmd 和 Ctrl',

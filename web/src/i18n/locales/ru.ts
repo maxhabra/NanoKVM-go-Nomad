@@ -329,6 +329,8 @@ const ru = {
       layouts: 'Клавиатуры',
       currentKeyboard: 'Текущая клавиатура',
       virtual: 'Показать виртуальную клавиатуру',
+      additionalCompatibility: 'Расширенная совместимость',
+      punctuationReplaced: 'Заменено символов для совместимости ({{total}})',
       canadianMultilingual: 'Канадская многоязычная стандартная',
       layoutError: 'Не удалось получить доступ к раскладке клавиатуры целевого устройства.',
       swapCommandCtrl: 'Поменять местами Cmd и Ctrl',

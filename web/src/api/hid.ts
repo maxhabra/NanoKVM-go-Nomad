@@ -21,11 +21,19 @@ export type HidApiResponse<T> = {
 type KeyboardLayoutResponse = HidApiResponse<{ layout: KeyboardLayout }>;
 
 export function getKeyboardLayout() {
-  return http.get('/api/hid/keyboard-layout') as Promise<KeyboardLayoutResponse>;
+  return http.get('/api/hid/keyboard-layout') as Promise<
+    HidApiResponse<{ layout: KeyboardLayout; compatiblePunctuation: boolean }>
+  >;
 }
 
 export function setKeyboardLayout(layout: KeyboardLayout) {
   return http.post('/api/hid/keyboard-layout', { layout }) as Promise<KeyboardLayoutResponse>;
+}
+
+export function setCompatiblePunctuation(enabled: boolean) {
+  return http.post('/api/hid/compatible-punctuation', { enabled }) as Promise<
+    HidApiResponse<{ compatiblePunctuation: boolean }>
+  >;
 }
 
 // paste

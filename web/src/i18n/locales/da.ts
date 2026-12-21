@@ -330,6 +330,8 @@ const da = {
       layouts: 'Tastaturer',
       currentKeyboard: 'Aktuelt tastatur',
       virtual: 'Vis virtuelt tastatur',
+      additionalCompatibility: 'Udvidet kompatibilitet',
+      punctuationReplaced: 'Antal tegn erstattet af hensyn til kompatibilitet ({{total}})',
       canadianMultilingual: 'Canadisk flersproget standard',
       layoutError: 'Kunne ikke få adgang til målenhedens tastaturlayout.',
       swapCommandCtrl: 'Byt Cmd og Ctrl',

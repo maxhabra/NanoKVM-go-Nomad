@@ -332,6 +332,8 @@ const fr = {
       layouts: 'Claviers',
       currentKeyboard: 'Clavier actuel',
       virtual: 'Afficher le clavier virtuel',
+      additionalCompatibility: 'Compatibilité supplémentaire',
+      punctuationReplaced: 'Caractères remplacés pour assurer la compatibilité ({{total}})',
       canadianMultilingual: 'Canadien multilingue standard',
       layoutError: 'Impossible d’accéder à la disposition du clavier cible.',
       swapCommandCtrl: 'Intervertir Cmd et Ctrl',

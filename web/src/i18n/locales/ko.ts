@@ -320,6 +320,8 @@ const ko = {
       layouts: '키보드',
       currentKeyboard: '현재 키보드',
       virtual: '가상 키보드 표시',
+      additionalCompatibility: '추가 호환성',
+      punctuationReplaced: '호환성을 위해 문자 {{total}}개를 대체했습니다',
       canadianMultilingual: '캐나다 다국어 표준',
       layoutError: '대상 기기의 키보드 배열에 접근할 수 없습니다.',
       swapCommandCtrl: 'Cmd와 Ctrl 바꾸기',

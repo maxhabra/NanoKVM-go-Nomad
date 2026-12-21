@@ -327,6 +327,8 @@ const cz = {
       layouts: 'Klávesnice',
       currentKeyboard: 'Aktuální klávesnice',
       virtual: 'Zobrazit virtuální klávesnici',
+      additionalCompatibility: 'Rozšířená kompatibilita',
+      punctuationReplaced: 'Počet nahrazených znaků pro kompatibilitu ({{total}})',
       canadianMultilingual: 'Kanadské vícejazyčné standardní',
       layoutError: 'Nelze získat přístup k rozložení klávesnice cílového zařízení.',
       swapCommandCtrl: 'Prohodit Cmd a Ctrl',

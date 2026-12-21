@@ -1,5 +1,5 @@
 import { ChangeEvent, useRef, useState } from 'react';
-import { Button, Input, Modal, type InputRef } from 'antd';
+import { Button, Input, message, Modal, type InputRef } from 'antd';
 import clsx from 'clsx';
 import { useSetAtom } from 'jotai';
 import { ClipboardIcon } from 'lucide-react';
@@ -39,6 +39,9 @@ export const Paste = () => {
           return;
         }
 
+        if (rsp.data?.replacedCount) {
+          message.info(t('keyboard.punctuationReplaced', { total: rsp.data.replacedCount }));
+        }
         setInputValue('');
         setErrMsg('');
         setIsModalOpen(false);

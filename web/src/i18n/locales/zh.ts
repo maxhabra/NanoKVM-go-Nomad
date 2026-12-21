@@ -304,6 +304,8 @@ const zh = {
       layouts: '键盘',
       currentKeyboard: '当前键盘',
       virtual: '显示虚拟键盘',
+      additionalCompatibility: '增强兼容性',
+      punctuationReplaced: '已为兼容性替换 {{total}} 个字符',
       canadianMultilingual: '加拿大多语言标准',
       layoutError: '无法访问目标设备的键盘布局。',
       swapCommandCtrl: '交换 Cmd 和 Ctrl',

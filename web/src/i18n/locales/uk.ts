@@ -326,6 +326,8 @@ const uk = {
       layouts: 'Клавіатури',
       currentKeyboard: 'Поточна клавіатура',
       virtual: 'Показати віртуальну клавіатуру',
+      additionalCompatibility: 'Розширена сумісність',
+      punctuationReplaced: 'Замінено символів для сумісності ({{total}})',
       canadianMultilingual: 'Канадська багатомовна стандартна',
       layoutError: 'Не вдалося отримати доступ до розкладки клавіатури цільового пристрою.',
       swapCommandCtrl: 'Поміняти місцями Cmd і Ctrl',
