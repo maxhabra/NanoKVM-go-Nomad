@@ -22,7 +22,7 @@ details called by `build.py`.
 
 | Component | Requirements |
 | --- | --- |
-| `server` | Go 1.26.5 or later, Python 3, `patchelf`, configured ARMv7 toolchain |
+| `server` | Go 1.26.5 or later, Python 3, `patchelf`, `dpkg-deb`, `sha256sum`, `curl`, configured ARMv7 toolchain |
 | `web` | Node.js, pnpm |
 | `libkvm`, `kvm_vin`, `kvm_ui`, `nano_ocr` | Python 3, CMake, Conan, configured ARMv7 toolchain |
 | `webcam` | Python 3 and the configured ARMv7 C toolchain |
@@ -83,6 +83,16 @@ python3 build.py build
 ```
 
 `build` runs `clean`, then builds all component artifacts in dependency order.
+
+The ARMv7 server build verifies and caches Debian's
+`libjpeg62-turbo-dev_2.1.5-2_armhf.deb` and links the static JPEG library.
+To build offline, set `NOMAD_JPEG_DEB` to the absolute path of that file.
+For a native test with libjpeg-turbo development headers installed, run
+`go test -tags nomad_jpeg ./service/ai` in the server directory with the
+usual libkvm test stub. Untagged tests exercise the portable Go fallback.
+
+The JPEG code is based in part on the work of the Independent JPEG Group.
+See [libjpeg-turbo notices](https://github.com/libjpeg-turbo/libjpeg-turbo/blob/2.1.5/LICENSE.md).
 
 `nano_ocr` downloads OpenCV 4.6.0 from the official OpenCV GitHub repository,
 verifies the archive's SHA-256, and builds static `core`, `imgproc` and

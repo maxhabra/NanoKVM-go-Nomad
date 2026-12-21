@@ -17,7 +17,8 @@ const (
 
 type ObservationParams struct {
 	ScreenshotParams
-	DelayMS *int `json:"delayMs,omitempty" jsonschema:"Wait after input release before requesting a frame. Defaults to 150 ms. Use 0 for immediate capture."`
+	DetectChange bool `json:"detectChange,omitempty" jsonschema:"Compare the requested region before input and after the delay. A visible change does not establish success or stability."`
+	DelayMS      *int `json:"delayMs,omitempty" jsonschema:"Wait after input release before requesting a frame. Defaults to 150 ms. Use 0 for immediate capture."`
 }
 
 // The SDK validates this schema before calling any input handler. Pointers
@@ -30,6 +31,24 @@ func actionSchema[T any]() *jsonschema.Schema {
 	observe := schema.Properties["observe"]
 	observe.Type, observe.Types = "object", nil
 	observe.Description = "Optional fresh JPEG after input. Use {} for the full content area or x/y/w/h in content pixels for a crop. If observation.ok is false, inspect with screenshot before retrying input."
+	configureScreenshotSchema(observe)
+	delay := observe.Properties["delayMs"]
+	delay.Type, delay.Types = "integer", nil
+	delay.Minimum, delay.Maximum = new(0.0), new(float64(snapshotTimeoutMaxMS-1))
+	observe.Properties["timeoutMs"].Description = "Observation budget including delay, default 2000 ms. Must exceed delayMs. A requested pre-input baseline has a separate budget of the same length."
+	return schema
+}
+
+func screenshotSchema() *jsonschema.Schema {
+	schema, err := jsonschema.For[ScreenshotParams](nil)
+	if err != nil {
+		panic(err)
+	}
+	configureScreenshotSchema(schema)
+	return schema
+}
+
+func configureScreenshotSchema(observe *jsonschema.Schema) {
 	integer := func(name string, min, max float64) {
 		field := observe.Properties[name]
 		field.Type, field.Types = "integer", nil
@@ -37,13 +56,12 @@ func actionSchema[T any]() *jsonschema.Schema {
 	}
 	integer("quality", 1, 100)
 	integer("timeoutMs", 1, snapshotTimeoutMaxMS)
-	integer("delayMs", 0, snapshotTimeoutMaxMS-1)
+
 	for _, field := range []string{"x", "y", "w", "h"} {
 		integer(field, 0, math.MaxInt32)
 	}
 	observe.Properties["quality"].Description = "JPEG quality, default 85."
-	observe.Properties["timeoutMs"].Description = "Total observation budget including delay and crop size probe, default 2000 ms. Must exceed delayMs."
-	return schema
+	observe.Properties["timeoutMs"].Description = "Capture budget including any size probe, default 2000 ms."
 }
 
 func (o *ObservationParams) delayMS() int {
@@ -68,24 +86,30 @@ func (o *ObservationParams) validate() error {
 	if o.delayMS() >= o.timeoutMS() {
 		return fmt.Errorf("observe.timeoutMs must exceed observe.delayMs. No input was sent")
 	}
+	if err := o.ScreenshotParams.validate(); err != nil {
+		return fmt.Errorf("observe: %w. No input was sent", err)
+	}
+	return nil
+}
+
+func (o ScreenshotParams) validate() error {
 	if o.W == 0 && o.H == 0 && o.X == 0 && o.Y == 0 {
 		return nil
 	}
 	if o.W == 0 || o.H == 0 {
-		return fmt.Errorf("observe crops require both w and h. No input was sent")
+		return fmt.Errorf("crops require both w and h")
 	}
 	// Leave room for the encoder's minimum size and even boundary on ARMv7.
 	if o.X > math.MaxInt32-max(o.W, minimumCropPixels)-1 || o.Y > math.MaxInt32-max(o.H, minimumCropPixels)-1 {
-		return fmt.Errorf("observe crop exceeds the snapshot coordinate range. No input was sent")
+		return fmt.Errorf("crop exceeds the snapshot coordinate range")
 	}
 	return nil
 }
 
 // Expand to even encoder boundaries so an odd origin does not lose the
 // rightmost or bottom pixel. The result reports the applied rectangle.
-func (o *ObservationParams) screenshot() ScreenshotParams {
-	input := o.ScreenshotParams
-	input.TimeoutMS = new(o.timeoutMS() - o.delayMS())
+func (o ScreenshotParams) aligned() ScreenshotParams {
+	input := o
 	if input.W > 0 {
 		input.X, input.Y = o.X&^1, o.Y&^1
 		input.W = max(minimumCropPixels, ((o.X+o.W+1)&^1)-input.X)
@@ -96,7 +120,7 @@ func (o *ObservationParams) screenshot() ScreenshotParams {
 
 // Called only once the input session and HID lock have been released. Never
 // return an MCP tool error for a failed observation of a completed action.
-func observeAfterInput(ctx context.Context, limiter *toolRateLimiter, o *ObservationParams) (*mcp.CallToolResult, *ScreenshotResult) {
+func observeAfterInput(ctx context.Context, limiter *toolRateLimiter, o *ObservationParams, baseline *screenBaseline) (*mcp.CallToolResult, *ScreenshotResult) {
 	if o == nil {
 		return nil, nil
 	}
@@ -115,7 +139,12 @@ func observeAfterInput(ctx context.Context, limiter *toolRateLimiter, o *Observa
 		if err := checkRate(limiter, "screenshot"); err != nil {
 			output.Message = err.Error()
 		} else {
-			output, jpeg = takeScreenshot(ctx, o.screenshot())
+			input := o.ScreenshotParams
+			input.TimeoutMS = new(o.timeoutMS() - o.delayMS())
+			output, jpeg = takeScreenshot(ctx, input)
+			if baseline != nil && output.OK {
+				output.Change = baseline.compare(ctx, output, jpeg, o.ScreenshotParams)
+			}
 		}
 	}
 	if err := ctx.Err(); err != nil {

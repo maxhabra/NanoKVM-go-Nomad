@@ -176,7 +176,7 @@ speed. The inner one applies once after the final key release.
 | `delayMs` | 150 | Wait after input, in milliseconds. Use `0` for immediate capture. |
 | `timeoutMs` | 2000 | Total observation time, 1–30000 ms. Must exceed the delay. Includes the delay, size probe and any capture retry. |
 | `quality` | 85 | JPEG quality, 1–100. |
-| `x`, `y` | 0 | Nonnegative pixel offsets from the content area's top left. Click coordinates remain normalized. |
+| `x`, `y` | 0 | Nonnegative pixel offsets from the content area's top left. Use capture mode to click inside the returned JPEG. |
 | `w`, `h` | 0 | Supply both positive dimensions for a crop. Leave all four coordinates at zero for the full view. |
 
 Invalid options fail before input. The observation clock starts when input
@@ -186,11 +186,34 @@ can require a full-frame size probe. The encoder needs even boundaries and
 at least 32 pixels per dimension. Use the returned rectangle for the image
 that was actually captured.
 
-On a 4K display the Go+ encoder can reject a valid region, especially near
-the bottom or right edge. For that configuration error, the server crops
-the fresh size probe in software and returns its capture ID and timestamp.
-Only the cropped JPEG reaches the client. This can take longer than a
-hardware crop. The same fallback applies to standalone `screenshot`.
+Both tools expand odd boundaries outwards and shift small crops inward at
+the right or bottom edge. They use the same defaults, validation, clipping
+and JPEG path. Use the returned `capture` rectangle. For example, a request
+at (101, 1881) measuring 479 × 68 on a 4K desktop returns (100, 1880)
+measuring 480 × 70. If the hardware rejects a crop, the server uses the
+fresh size probe. The ARM build decodes just the needed JPEG region and
+skips a second capture for regions extending beyond 1920 × 1080.
+
+#### Compare a region before and after input
+
+Add `"detectChange":true` inside `observe` on any of the three actions.
+For example, watch a field while typing.
+
+```json
+{"text":"Montréal","observe":{"x":101,"y":1881,"w":479,"h":68,"detectChange":true}}
+```
+
+The server takes a fresh baseline before sending input. A failed baseline
+prevents dispatch. Each side has its own `timeoutMs` budget, and input
+time is separate. The result includes `observation.change.detected` and
+`changedPixelRatio` (0–1). Check `change.error` first. If present, the
+comparison is unavailable even if the JPEG was returned successfully.
+
+Only pixels in the requested region count. The detector looks for a cluster
+of changed pixels to limit JPEG noise. A moving pointer or animation can
+trigger it. Small or low-contrast edits can be missed. Two samples cannot
+detect a change that reverted between them or prove that a dialog has
+finished drawing. Inspect the returned image before acting again.
 
 **Read the two outcomes separately.** The usual `ok` or typing counts confirm
 dispatch. Check `structuredContent.observation.ok` for the image. On success,
@@ -351,7 +374,23 @@ Result:
 
 ### `click_mouse`
 
-To click **at the current pointer**, omit `x`, `y` and `coordinateSpace`. You can
+To click **a pixel in a returned JPEG**, copy `captureId` from a successful
+`screenshot` or action's `observation`. Use the original JPEG dimensions
+before any client resizing. For example, pixel (375, 323) in a 620 × 400
+crop starting at (0, 1700) corresponds to source pixel (375, 2023).
+
+```json
+{"button":"left","mode":"capture","captureId":"example:42","pixelX":375,"pixelY":323,"observe":{"delayMs":350,"detectChange":true}}
+```
+
+Replace the example ID with a live one. The same MCP session can use the
+most recent 32 images for up to 120 seconds (256 total across clients).
+The registry holds metadata only. Expiration, reconnection, an unavailable
+absolute mouse, conflicting geometry, or a changed video session, resolution,
+portal area or calibration requires a new screenshot. A window may move even
+when geometry is valid. Never combine pixel and normalized coordinates.
+
+To click **at the current pointer**, omit all coordinates and capture fields. You can
 omit `mode` or set it to `"relative"`.
 
 ```json
@@ -382,7 +421,9 @@ If the target is an iPhone, right-click once before the first click.
 | --- | --- | --- | --- |
 | `button` | string | yes | `left` or `right`. Current-pointer clicks also support `middle`, `back` and `forward`. |
 | `clicks` | integer | no | Number of clicks. Defaults to `1`. Clamped to `1..5`. |
-| `mode` | string | for a point | `absolute` for a point, `relative` (default) for the current pointer. |
+| `mode` | string | for a point | `capture` for a JPEG pixel, `absolute` for a normalized point, `relative` (default) for the current pointer. |
+| `captureId` | string | capture only | ID of the returned image in this session. |
+| `pixelX`, `pixelY` | integers | capture only | Both required. Zero-based. Each must be less than the corresponding JPEG dimension. |
 | `x` | number | absolute only | Normalized horizontal position, `0.0..1.0` inclusive. |
 | `y` | number | absolute only | Normalized vertical position, `0.0..1.0` inclusive. |
 | `coordinateSpace` | string | optional for absolute only | `content` (default) or `source`. See [coordinate mapping](#coordinate-space-and-portal-cropping) for crops. |
@@ -437,6 +478,14 @@ sequence numbers and dropped records before drawing conclusions from silence.
    `"observe":{"delayMs":0,"timeoutMs":1}`. If capture times out, check
    `observation.ok` and use `screenshot` after 500 ms. Expect **Done · 2**.
    Press **Esc** to clear the field and return to the event log.
+
+For a capture-click test, take an odd-origin crop around B. Use its
+`captureId` and the center of B in the JPEG. Request a new observation of
+the click counter with `detectChange` enabled. Expect one down, one up and
+one increment. Repeat with the first out-of-bounds pixel and expect no
+increment. In the text test, press **F8** to change only the delayed status
+after 500 ms. Compare its region at 100 ms and 700 ms on separate trials.
+Use **F9** to toggle motion outside the watched region.
 
 ### `scroll_mouse`
 
@@ -494,8 +543,8 @@ Fields:
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `quality` | integer | no | JPEG quality. |
-| `timeoutMs` | integer | no | Screenshot timeout in milliseconds. |
+| `quality` | integer | no | JPEG quality, 1–100. Default 85. |
+| `timeoutMs` | integer | no | Total capture timeout, 1–30000 ms. Default 2000 ms. |
 | `x` | integer | no | Crop origin X inside the content area. Needs `w` and `h`. |
 | `y` | integer | no | Crop origin Y inside the content area. Needs `w` and `h`. |
 | `w` | integer | no | Crop width inside the content area. `0` keeps the whole content area. A crop does not change the mouse coordinate space. |
@@ -560,7 +609,7 @@ With the built-in `automatic-crop-calibration` profile (the device default) the 
 rectangle is mapped onto the complete HID range, so `x`/`y` is the normalized position inside the
 content area. Custom profiles apply their four-point calibration unchanged.
 
-A cropped screenshot does not move that space. To click a point seen in a cropped image, first map
+Prefer `mode=capture` to click a JPEG pixel directly. To use normalized absolute mode instead, map
 it back to the content area, where image coordinates are normalized `0.0..1.0` inside the captured
 image:
 
@@ -569,8 +618,7 @@ contentX = (capture.left - content.left + x * capture.width) / content.width
 contentY = (capture.top - content.top + y * capture.height) / content.height
 ```
 
-The capture hardware requires an even crop origin and sides of at least 32 pixels, so the applied
-crop may be aligned by up to one pixel and a smaller `w`/`h` request is enlarged to 32.
+Both tools use an even crop origin and sides of at least 32 pixels. See [crop alignment and change detection](#visual-feedback-after-input).
 
 Callers that must keep the raw whole-frame meaning of `x`/`y` can pass
 `"coordinateSpace": "source"` to `move_mouse` or absolute `click_mouse`.

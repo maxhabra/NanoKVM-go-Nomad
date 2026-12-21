@@ -54,9 +54,12 @@ type MoveMouseParams struct {
 }
 
 type ClickMouseParams struct {
+	CaptureID       string             `json:"captureId,omitempty" jsonschema:"Capture mode only. ID returned to this MCP session within 120 seconds."`
+	PixelX          *int               `json:"pixelX,omitempty" jsonschema:"Zero-based column in the original returned JPEG, before client resizing."`
+	PixelY          *int               `json:"pixelY,omitempty" jsonschema:"Zero-based row in the original returned JPEG, before client resizing."`
 	Button          string             `json:"button" jsonschema:"left or right. Pointer clicks also support middle, back and forward"`
 	Clicks          int                `json:"clicks,omitempty" jsonschema:"number of clicks (default 1, clamped to 1..5)"`
-	Mode            string             `json:"mode,omitempty" jsonschema:"absolute requires both x and y. Omit mode or use relative to click the current pointer without coordinates"`
+	Mode            string             `json:"mode,omitempty" jsonschema:"capture requires captureId, pixelX and pixelY. absolute requires both x and y. Omit mode or use relative to click the current pointer without coordinates"`
 	X               *float64           `json:"x,omitempty" jsonschema:"required only for absolute mode, normalized horizontal position from 0 to 1 (never pixels)"`
 	Y               *float64           `json:"y,omitempty" jsonschema:"required only for absolute mode, normalized vertical position from 0 to 1 (never pixels)"`
 	CoordinateSpace string             `json:"coordinateSpace,omitempty" jsonschema:"absolute only. Use content (default, full screenshot content area) or source (whole captured frame)"`
@@ -72,11 +75,17 @@ func clickMouseTool() *mcp.Tool {
 		field.Type, field.Types = "number", nil
 		field.Minimum, field.Maximum = new(0.0), new(1.0)
 	}
+	for _, axis := range []string{"pixelX", "pixelY"} {
+		field := schema.Properties[axis]
+		field.Type, field.Types = "integer", nil
+		field.Minimum, field.Maximum = new(0.0), new(2147483647.0)
+	}
+	schema.Properties["captureId"].Pattern = `^\S+$`
 	schema.Properties["mode"].Pattern = `\S`
 	schema.Properties["coordinateSpace"].Pattern = `\S`
 	return &mcp.Tool{
 		Name:        "click_mouse",
-		Description: "Omit x, y and coordinateSpace to click the current pointer. On absolute-only USB layouts, first position it with move_mouse in absolute mode. To click a point directly, set mode=absolute and supply both x and y normalized to 0..1 in the full screenshot content area. On iPhone, right-click once before the first click.",
+		Description: "Click a returned JPEG pixel using mode=capture with captureId, pixelX and pixelY. Omit all coordinates and captureId to click the current pointer. On absolute-only USB layouts, first position it with move_mouse in absolute mode. To click a point directly, set mode=absolute and supply both x and y normalized to 0..1 in the full screenshot content area. On iPhone, right-click once before the first click.",
 		InputSchema: schema,
 	}
 }
@@ -104,16 +113,18 @@ type ScreenshotContentRect struct {
 }
 
 type ScreenshotResult struct {
-	OK         bool   `json:"ok"`
-	RetCode    int    `json:"retCode"`
-	Message    string `json:"message"`
-	SessionID  string `json:"sessionId,omitempty"`
-	CaptureID  string `json:"captureId,omitempty"`
-	CapturedAt string `json:"capturedAt,omitempty"`
-	Source     string `json:"source,omitempty"`
-	Width      int    `json:"width"`
-	Height     int    `json:"height"`
-	Size       int    `json:"size"`
+	mapping    *captureMapping
+	Change     *ScreenChange `json:"change,omitempty"`
+	OK         bool          `json:"ok"`
+	RetCode    int           `json:"retCode"`
+	Message    string        `json:"message"`
+	SessionID  string        `json:"sessionId,omitempty"`
+	CaptureID  string        `json:"captureId,omitempty"`
+	CapturedAt string        `json:"capturedAt,omitempty"`
+	Source     string        `json:"source,omitempty"`
+	Width      int           `json:"width"`
+	Height     int           `json:"height"`
+	Size       int           `json:"size"`
 	// SourceWidth/SourceHeight describe the whole captured frame. Width/Height
 	// above stay the size of the returned image.
 	//
@@ -176,7 +187,7 @@ func registerTools(server *mcp.Server, remote *Remote, limiter *toolRateLimiter)
 	registerControlTool(names, server, &mcp.Tool{Name: "move_mouse", Description: "Move the remote mouse pointer. Absolute x/y are normalized coordinates (0.0-1.0, never pixels) inside the screenshot content area, which is the de-letterboxed frame the screenshot tool returns."}, moveMouseHandler(remote, limiter))
 	registerControlTool(names, server, clickMouseTool(), clickMouseHandler(remote, limiter))
 	registerControlTool(names, server, &mcp.Tool{Name: "scroll_mouse", Description: "Scroll at the current pointer. On an absolute-only mouse, first position it with move_mouse in absolute mode. Reposition if it moved."}, scrollMouseHandler(remote, limiter))
-	registerControlTool(names, server, &mcp.Tool{Name: "screenshot", Description: "Capture a JPEG screenshot from the remote display. The image is cropped to the effective content area, so black borders are removed whenever portal cropping is enabled; absolute mouse coordinates stay relative to that content area, not to the returned image."}, screenshotHandler(limiter))
+	registerControlTool(names, server, &mcp.Tool{Name: "screenshot", InputSchema: screenshotSchema(), Description: "Capture a fresh JPEG. Crop x/y/w/h refer to content pixels. Use mode=capture and the returned captureId to click an image pixel within 120 seconds."}, remote.screenshotHandler(limiter))
 	registerControlTool(names, server, &mcp.Tool{Name: "media_session_help", Description: "Return the complete machine-readable NanoKVM WebRTC media protocol: control/data-plane boundary, signaling, track directions, exact Opus framing, lifecycle, pacing, interruption, recovery, and client examples. Call this before implementing a real-time media client."}, mediaSessionHelpHandler(limiter))
 	registerControlTool(names, server, &mcp.Tool{Name: "media_session_create", Description: "Create a short-lived capability-scoped WebRTC authorization. The returned token is only for the signaling URL; real-time audio is carried by WebRTC RTP tracks, never by MCP."}, mediaSessionCreateHandler(limiter))
 	registerControlTool(names, server, &mcp.Tool{Name: "media_session_status", Description: "Inspect an active media session without revealing its token. This cannot recover a lost token."}, mediaSessionStatusHandler(limiter))
@@ -193,7 +204,7 @@ func registerControlTool[In, Out any](names map[string]struct{}, server *mcp.Ser
 }
 
 func typeTextHandler(remote *Remote, limiter *toolRateLimiter) mcp.ToolHandlerFor[TypeTextParams, TypeTextResult] {
-	return func(ctx context.Context, _ *mcp.CallToolRequest, input TypeTextParams) (*mcp.CallToolResult, TypeTextResult, error) {
+	return func(ctx context.Context, req *mcp.CallToolRequest, input TypeTextParams) (*mcp.CallToolResult, TypeTextResult, error) {
 		if err := input.Observe.validate(); err != nil {
 			return nil, TypeTextResult{}, err
 		}
@@ -206,12 +217,17 @@ func typeTextHandler(remote *Remote, limiter *toolRateLimiter) mcp.ToolHandlerFo
 			return nil, TypeTextResult{}, fmt.Errorf("text exceeds maximum length of %d runes", maxTypeTextRunes)
 		}
 
+		baseline, err := beforeInput(ctx, limiter, input.Observe)
+		if err != nil {
+			return nil, TypeTextResult{}, err
+		}
 		replaced, err := remote.TypeText(input.Text, time.Duration(clampDelayMS(input.DelayMS, defaultTypeDelayMS))*time.Millisecond)
 		if err != nil {
 			return nil, TypeTextResult{}, err
 		}
 
-		result, observation := observeAfterInput(ctx, limiter, input.Observe)
+		result, observation := observeAfterInput(ctx, limiter, input.Observe, baseline)
+		remote.registerCapture(req, observation)
 		return result, TypeTextResult{
 			Observation:   observation,
 			Typed:         len(textRunes),
@@ -221,7 +237,7 @@ func typeTextHandler(remote *Remote, limiter *toolRateLimiter) mcp.ToolHandlerFo
 }
 
 func pressKeysHandler(remote *Remote, limiter *toolRateLimiter) mcp.ToolHandlerFor[PressKeysParams, ActionResult] {
-	return func(ctx context.Context, _ *mcp.CallToolRequest, input PressKeysParams) (*mcp.CallToolResult, ActionResult, error) {
+	return func(ctx context.Context, req *mcp.CallToolRequest, input PressKeysParams) (*mcp.CallToolResult, ActionResult, error) {
 		if err := input.Observe.validate(); err != nil {
 			return nil, ActionResult{}, err
 		}
@@ -232,10 +248,15 @@ func pressKeysHandler(remote *Remote, limiter *toolRateLimiter) mcp.ToolHandlerF
 			return nil, ActionResult{}, fmt.Errorf("keys must not be empty")
 		}
 
+		baseline, err := beforeInput(ctx, limiter, input.Observe)
+		if err != nil {
+			return nil, ActionResult{}, err
+		}
 		if err := remote.PressKeys(input.Keys, time.Duration(clampDelayMS(input.HoldMS, defaultHoldMS))*time.Millisecond); err != nil {
 			return nil, ActionResult{}, err
 		}
-		result, observation := observeAfterInput(ctx, limiter, input.Observe)
+		result, observation := observeAfterInput(ctx, limiter, input.Observe, baseline)
+		remote.registerCapture(req, observation)
 		return result, ActionResult{OK: true, Observation: observation}, nil
 	}
 }
@@ -268,7 +289,7 @@ func moveMouseHandler(remote *Remote, limiter *toolRateLimiter) mcp.ToolHandlerF
 }
 
 func clickMouseHandler(remote *Remote, limiter *toolRateLimiter) mcp.ToolHandlerFor[ClickMouseParams, ActionResult] {
-	return func(ctx context.Context, _ *mcp.CallToolRequest, input ClickMouseParams) (*mcp.CallToolResult, ActionResult, error) {
+	return func(ctx context.Context, req *mcp.CallToolRequest, input ClickMouseParams) (*mcp.CallToolResult, ActionResult, error) {
 		if err := input.Observe.validate(); err != nil {
 			return nil, ActionResult{}, err
 		}
@@ -278,7 +299,27 @@ func clickMouseHandler(remote *Remote, limiter *toolRateLimiter) mcp.ToolHandler
 
 		button := strings.ToLower(strings.TrimSpace(input.Button))
 		var target *[4]byte
-		switch normalizedMode(input.Mode, "relative") {
+		var check func() error
+		var ref captureMapping
+		mode := normalizedMode(input.Mode, "relative")
+		if mode != "capture" && (input.CaptureID != "" || input.PixelX != nil || input.PixelY != nil) {
+			return nil, ActionResult{}, fmt.Errorf("capture coordinates require mode=capture. No input was sent")
+		}
+		switch mode {
+		case "capture":
+			if input.CaptureID == "" || input.PixelX == nil || input.PixelY == nil || input.X != nil || input.Y != nil || input.CoordinateSpace != "" || (button != "left" && button != "right") {
+				return nil, ActionResult{}, fmt.Errorf("capture clicks require only captureId, pixelX, pixelY and left or right button. No input was sent")
+			}
+			var err error
+			ref, err = remote.captures.lookup(caller(req), input.CaptureID, time.Now())
+			if err != nil {
+				return nil, ActionResult{}, err
+			}
+			target, err = ref.point(*input.PixelX, *input.PixelY)
+			if err != nil {
+				return nil, ActionResult{}, err
+			}
+			check = func() error { return remote.checkCapture(ctx, ref) }
 		case "absolute":
 			if input.X == nil || input.Y == nil {
 				return nil, ActionResult{}, fmt.Errorf("absolute clicks require both x and y in 0..1. No input was sent")
@@ -304,10 +345,20 @@ func clickMouseHandler(remote *Remote, limiter *toolRateLimiter) mcp.ToolHandler
 		default:
 			return nil, ActionResult{}, fmt.Errorf("unknown mouse mode: %s", input.Mode)
 		}
-		if err := remote.click(target, button, input.Clicks, defaultClickDelayMS*time.Millisecond); err != nil {
+		baseline, err := beforeInput(ctx, limiter, input.Observe)
+		if err != nil {
 			return nil, ActionResult{}, err
 		}
-		result, observation := observeAfterInput(ctx, limiter, input.Observe)
+		if check != nil {
+			if err := ref.checkSource(ctx, baseline); err != nil {
+				return nil, ActionResult{}, err
+			}
+		}
+		if err := remote.clickChecked(target, button, input.Clicks, defaultClickDelayMS*time.Millisecond, check); err != nil {
+			return nil, ActionResult{}, err
+		}
+		result, observation := observeAfterInput(ctx, limiter, input.Observe, baseline)
+		remote.registerCapture(req, observation)
 		return result, ActionResult{OK: true, Observation: observation}, nil
 	}
 }
@@ -325,16 +376,27 @@ func scrollMouseHandler(remote *Remote, limiter *toolRateLimiter) mcp.ToolHandle
 	}
 }
 
-func screenshotHandler(limiter *toolRateLimiter) mcp.ToolHandlerFor[ScreenshotParams, ScreenshotResult] {
-	return func(ctx context.Context, _ *mcp.CallToolRequest, input ScreenshotParams) (*mcp.CallToolResult, ScreenshotResult, error) {
+func (remote *Remote) screenshotHandler(limiter *toolRateLimiter) mcp.ToolHandlerFor[ScreenshotParams, ScreenshotResult] {
+	return func(ctx context.Context, req *mcp.CallToolRequest, input ScreenshotParams) (*mcp.CallToolResult, ScreenshotResult, error) {
 		if err := checkRate(limiter, "screenshot"); err != nil {
 			return nil, ScreenshotResult{}, err
 		}
 
+		if err := input.validate(); err != nil {
+			return nil, ScreenshotResult{}, err
+		}
+		timeout := defaultObservationTimeoutMS
+		if input.TimeoutMS != nil {
+			timeout = *input.TimeoutMS
+		}
+		input.TimeoutMS = &timeout
+		ctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Millisecond)
+		defer cancel()
 		output, jpeg := takeScreenshot(ctx, input)
 		if !output.OK {
 			return toolError(output.Message), output, nil
 		}
+		remote.registerCapture(req, &output)
 		return screenshotImage(jpeg), output, nil
 	}
 }
@@ -346,11 +408,12 @@ func screenshotImage(jpeg []byte) *mcp.CallToolResult {
 }
 
 func takeScreenshot(ctx context.Context, input ScreenshotParams) (ScreenshotResult, []byte) {
+	input = input.aligned()
 	plan, failure := buildSnapshotPlan(ctx, input)
 	if failure != nil {
 		return *failure, nil
 	}
-	header, jpeg, err := captureSnapshot(ctx, plan.request)
+	header, jpeg, err := plan.execute(ctx)
 	if err == nil && header.RetCode == snapshotRetROIOutOfBounds && plan.cropped {
 		// Re-probe after a resolution change. Only retry the capture, never input.
 		portalCaptureSize.invalidate()
@@ -358,7 +421,7 @@ func takeScreenshot(ctx context.Context, input ScreenshotParams) (ScreenshotResu
 		if failure != nil {
 			return *failure, nil
 		}
-		header, jpeg, err = captureSnapshot(ctx, plan.request)
+		header, jpeg, err = plan.execute(ctx)
 	}
 	if err == nil && header.RetCode == snapshotRetEncoderConfig && plan.cropped {
 		header, jpeg, err = plan.cropProbe(ctx)
@@ -410,6 +473,11 @@ func takeScreenshot(ctx context.Context, input ScreenshotParams) (ScreenshotResu
 		output.OK = false
 		return output, nil
 	}
+	if err := ctx.Err(); err != nil {
+		h, _, _ := snapshotContextFailure(err)
+		return ScreenshotResult{RetCode: h.RetCode, Message: h.Message}, nil
+	}
+	output.setMapping(plan.area)
 	return output, jpeg
 }
 

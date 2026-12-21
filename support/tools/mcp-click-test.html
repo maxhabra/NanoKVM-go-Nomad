@@ -102,6 +102,12 @@
     font: 1.3rem var(--mono);
     user-select: text;
   }
+  #motion {
+    position:fixed; left:3vw; top:8vh; width:3vw; height:3vw;
+    background:var(--a); pointer-events:none;
+    animation: pulse .6s infinite alternate;
+  }
+  @keyframes pulse { to { transform: translateX(6vw); } }
   #feedback { color: var(--b); font-weight: bold; }
   #feedback.pending { color: #a64011; }
   @media (max-aspect-ratio: 6/5) {
@@ -155,10 +161,11 @@
   <header><h2><label for="sample">Text test</label></h2><small>Esc returns to events</small></header>
   <input id="sample" autocomplete="off" spellcheck="false" placeholder="Type sample text here">
   <div class="row">
-    <span>Enter starts a 500 ms delay</span>
+    <span>Enter or F8 · 500 ms<br>F9 · toggle motion</span>
     <output id="feedback" aria-live="polite">Ready</output>
   </div>
 </section>
+<div id="motion" hidden></div>
 <div id="mark" hidden></div>
 <script>
   const byId = id => document.getElementById(id);
@@ -235,6 +242,7 @@
   let timer;
   function textTest(open) {
     clearTimeout(timer);
+    byId('motion').hidden = true;
     byId('events').hidden = open;
     byId('typing').hidden = !open;
     sample.value = '';
@@ -250,6 +258,19 @@
     if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
     if (!byId('typing').hidden) {
       if (event.key === 'Escape') textTest(false);
+      if (event.key === 'F9') {
+        event.preventDefault();
+        byId('motion').hidden = !byId('motion').hidden;
+      }
+      // Unlike Enter, F8 leaves the display untouched until the timer fires.
+      if (event.key === 'F8') {
+        event.preventDefault();
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          feedback.textContent = 'Done · ' + ++presses;
+          feedback.classList.remove('pending');
+        }, 500);
+      }
       if (event.key === 'Enter' && event.target === sample) {
         clearTimeout(timer);
         feedback.textContent = 'Pending · ' + ++presses;

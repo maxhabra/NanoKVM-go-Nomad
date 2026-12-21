@@ -253,6 +253,27 @@ resolve_sysroot() {
     log_info "Using sysroot: $SYSROOT_DIR"
 }
 
+# Link the ARMv7 SIMD JPEG codec into the server. No device installation or
+# system library replacement. Offline builders can supply the pinned .deb.
+prepare_jpeg() {
+    local package=libjpeg62-turbo-dev_2.1.5-2_armhf.deb
+    local digest=49fd2fe01e77f9e97f572fd2f4184f89d3f052e3bb712d011083a3baad72f74d
+    local cache="${XDG_CACHE_HOME:-$HOME/.cache}/nomad/$digest"
+    local deb="${NOMAD_JPEG_DEB:-$cache/$package}"
+    mkdir -p "$cache"
+    if [[ ! -f "$deb" && -z "${NOMAD_JPEG_DEB:-}" ]]; then
+        curl -fsSL --retry 3 "https://deb.debian.org/debian/pool/main/libj/libjpeg-turbo/$package" -o "$deb.tmp.$$"
+        echo "$digest  $deb.tmp.$$" | sha256sum -c -
+        mv "$deb.tmp.$$" "$deb"
+    fi
+    echo "$digest  $deb" | sha256sum -c -
+    JPEG_ROOT="$cache/usr"
+    dpkg-deb -x "$deb" "$cache"
+    # Only expose the static archive to the cross linker.
+    mkdir -p "$cache/static"
+    cp "$JPEG_ROOT/lib/arm-linux-gnueabihf/libjpeg.a" "$cache/static/"
+}
+
 build_link_stub() {
     log_info "Building link stub library..."
 
@@ -286,8 +307,8 @@ build_application() {
     build_user="${BUILD_USER:-$(whoami)@${build_host}}"
     git_branch=$(git branch --show-current 2>/dev/null || echo "unknown")
 
-    cgo_cflags="${CGO_CFLAGS:-} --sysroot=${SYSROOT_DIR} -I${SYSROOT_DIR}/usr/include"
-    cgo_ldflags="${CGO_LDFLAGS:-} --sysroot=${SYSROOT_DIR} -L${SYSROOT_DIR}/usr/lib -L${SYSROOT_DIR}/usr/lib/arm-linux-gnueabihf -L${SYSROOT_DIR}/lib -L${SYSROOT_DIR}/lib/arm-linux-gnueabihf"
+    cgo_cflags="${CGO_CFLAGS:-} -I${JPEG_ROOT}/include/arm-linux-gnueabihf -I${JPEG_ROOT}/include --sysroot=${SYSROOT_DIR} -I${SYSROOT_DIR}/usr/include"
+    cgo_ldflags="${CGO_LDFLAGS:-} -L${JPEG_ROOT}/../static --sysroot=${SYSROOT_DIR} -L${SYSROOT_DIR}/usr/lib -L${SYSROOT_DIR}/usr/lib/arm-linux-gnueabihf -L${SYSROOT_DIR}/lib -L${SYSROOT_DIR}/lib/arm-linux-gnueabihf"
 
     log_info "Building $EXECUTABLE_NAME"
     log_info "Version: $version"
@@ -307,7 +328,7 @@ build_application() {
         CXX="$CXX_BIN" \
         CGO_CFLAGS="$cgo_cflags" \
         CGO_LDFLAGS="$cgo_ldflags" \
-        go build -trimpath -buildvcs=false -o "$EXECUTABLE_NAME" -ldflags "\
+        go build -tags nomad_jpeg -trimpath -buildvcs=false -o "$EXECUTABLE_NAME" -ldflags "\
         -X 'main.Version=$version' \
         -X 'main.BuildTime=$build_time' \
         -X 'main.Commit=$commit' \
@@ -335,6 +356,7 @@ main() {
     check_project_root
     load_toolchain
     resolve_sysroot
+    prepare_jpeg
     build_link_stub
     build_application
     patch_runtime_path

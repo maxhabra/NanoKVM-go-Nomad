@@ -29,7 +29,7 @@ This repository contains the source and offline builds for the **Go+ running fir
 
 ## Bug Fixes
 
-- **MCP clicks.** `click_mouse` rejects coordinates unless you specify absolute mode and supply both `x` and `y`. Zero is valid on either axis. A right-click at a point now presses only the right button.
+- **MCP clicks.** Normalized clicks require absolute mode and both `x` and `y`. Zero is valid on either axis. A right-click at a point now presses only the right button.
 - **Mouse Jiggler and MCP.** Successful keyboard or mouse input restarts the idle wait. Screenshots and rejected requests leave it unchanged.
 - **Windows device detection.** The five stock EDIDs shared one manufacturer and product ID. Nomad gives each profile its own monitor ID and model name for Windows to read. The webcam also advertises its own USB interface name. Windows can display a separately stored friendly name for that device. [How Windows chooses the display name](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/devpkey-name--device-instance-)
 - **Chrome viewer resizing.** Opening, closing or dragging Chrome’s side panel resizes the remote screen to fit the available width. The viewer previously mistook the width change for page zoom.
@@ -157,6 +157,8 @@ For example, in an application that uses Ctrl+O to open a file, send these argum
 ```
 
 To check just one field, set `x`, `y`, `w` and `h` inside `observe` in pixels relative to the top left of the content area. Absolute clicks still use normalized coordinates. The defaults are a 150 ms delay after input, JPEG quality 85 and a 2,000 ms timeout that includes the delay.
+
+To click a pixel in a screenshot or observation, use [`click_mouse` in capture mode](docs/mcp-usage.md#click_mouse) with its `captureId`, `pixelX` and `pixelY`. Use the original JPEG pixels in the same MCP session within 120 seconds. Both tools align crops identically. Set `observe.detectChange` to compare the region before and after input. A visible change alone cannot confirm completion.
 
 **Check input and capture separately.** A successful input result confirms that Nomad sent the input. If `structuredContent.observation.ok` is false or the image shows a transition, use `screenshot` to check the screen before repeating the action. [Crop examples, timing options and capture metadata](docs/mcp-usage.md#visual-feedback-after-input)
 

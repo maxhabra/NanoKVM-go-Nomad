@@ -250,13 +250,13 @@ func TestMCPObservationCancellationAndRateLimit(t *testing.T) {
 	f := newObservationTest(t, nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	result, obs := observeAfterInput(ctx, nil, &ObservationParams{})
+	result, obs := observeAfterInput(ctx, nil, &ObservationParams{}, nil)
 	if result != nil || obs.OK || obs.RetCode != -18 || len(f.requests) != 0 {
 		t.Fatalf("canceled capture: %+v, requests %v", obs, f.requests)
 	}
 	limiter := newToolRateLimiter(time.Hour)
 	limiter.Allow("screenshot")
-	result, obs = observeAfterInput(t.Context(), limiter, &ObservationParams{DelayMS: new(0)})
+	result, obs = observeAfterInput(t.Context(), limiter, &ObservationParams{DelayMS: new(0)}, nil)
 	if result != nil || obs.OK || !strings.Contains(obs.Message, "rate limit") || len(f.requests) != 0 {
 		t.Fatalf("throttled capture: %+v, requests %v", obs, f.requests)
 	}

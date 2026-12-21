@@ -13,6 +13,7 @@ import (
 const aiSession = hid.InternalInputSessionAI
 
 type Remote struct {
+	captures           captureRegistry
 	keyboardLayoutPath string
 	router             *inputrouter.Router
 	mouseState         func() (hid.PointerModeStatus, [4]byte, bool)
@@ -134,6 +135,10 @@ func (r *Remote) currentPointer() (*[4]byte, func() error, error) {
 }
 
 func (r *Remote) click(target *[4]byte, button string, count int, delay time.Duration) error {
+	return r.clickChecked(target, button, count, delay, nil)
+}
+
+func (r *Remote) clickChecked(target *[4]byte, button string, count int, delay time.Duration, check func() error) error {
 	bit, err := mouseButtonBit(button)
 	if err != nil {
 		return err
@@ -141,7 +146,6 @@ func (r *Remote) click(target *[4]byte, button string, count int, delay time.Dur
 	r.hidMu.Lock()
 	defer r.hidMu.Unlock()
 
-	var check func() error
 	if target == nil {
 		target, check, err = r.currentPointer()
 	}

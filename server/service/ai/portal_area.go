@@ -408,20 +408,9 @@ func buildSnapshotPlan(ctx context.Context, input ScreenshotParams) (snapshotPla
 	}
 	plan.contentRect = newScreenshotContentRect(contentX, contentY, contentW, contentH)
 
-	if plan.area.source == areaSourceNone {
-		// Without an active portal crop a caller crop keeps its legacy
-		// frame-relative meaning and kvm_vin validates its bounds.
-		if input.W > 0 && input.H > 0 {
-			plan.request.X = input.X
-			plan.request.Y = input.Y
-			plan.request.W = input.W
-			plan.request.H = input.H
-			plan.captureRect = newScreenshotContentRect(input.X, input.Y, input.W, input.H)
-			plan.cropped = true
-		}
-		return plan, nil
+	if input.W > 0 && (input.X >= contentW || input.Y >= contentH) {
+		return plan, &ScreenshotResult{RetCode: snapshotRetROIOutOfBounds, Message: "crop origin outside content"}
 	}
-
 	x, y, w, h := applySubCrop(input, contentX, contentY, contentW, contentH)
 	if w > 0 && h > 0 && !(x == 0 && y == 0 && w == plan.sourceWidth && h == plan.sourceHeight) {
 		plan.request.X = x
@@ -433,6 +422,21 @@ func buildSnapshotPlan(ctx context.Context, input ScreenshotParams) (snapshotPla
 	}
 
 	return plan, nil
+}
+
+func (plan snapshotPlan) execute(ctx context.Context) (SnapshotHeader, []byte, error) {
+	if plan.probe.OK {
+		if !plan.cropped {
+			return plan.probe, plan.probeJPEG, nil
+		}
+		// Large offsets regularly fail on the Go+ encoder. Use the already
+		// captured frame directly when the accelerated ROI decoder is available.
+		r := plan.captureRect
+		if acceleratedJPEG && (r.Left+r.Width > 1920 || r.Top+r.Height > 1080) {
+			return plan.cropProbe(ctx)
+		}
+	}
+	return captureSnapshot(ctx, plan.request)
 }
 
 func newScreenshotContentRect(left int, top int, width int, height int) *ScreenshotContentRect {

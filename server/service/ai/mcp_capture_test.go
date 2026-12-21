@@ -1,0 +1,267 @@
+package ai
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"reflect"
+	"testing"
+	"time"
+
+	"NanoKVM-Server/proto"
+	"NanoKVM-Server/service/hid"
+)
+
+func TestCaptureRegistry(t *testing.T) {
+	var r captureRegistry
+	now := time.Now()
+	m := captureMapping{session: "a", id: "key", width: 99}
+	r.remember(m, now)
+	if _, err := r.lookup("a", "key", now.Add(119*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.lookup("a", "key", now.Add(120*time.Second)); err == nil {
+		t.Fatal("accepted expired id")
+	}
+	if _, err := r.lookup("b", "key", now); err == nil {
+		t.Fatal("accepted another session")
+	}
+	m.width++
+	r.remember(m, now)
+	if _, err := r.lookup("a", "key", now); err == nil {
+		t.Fatal("accepted ambiguous subimage")
+	}
+	for i := 0; i < capturesPerSession+1; i++ {
+		m.id = fmt.Sprint(i)
+		r.remember(m, now)
+	}
+	if len(r.entries) != 32 {
+		t.Fatal(len(r.entries))
+	}
+	if _, err := r.lookup("a", "0", now); err == nil {
+		t.Fatal("accepted evicted id")
+	}
+}
+
+func preparePixelTest(t *testing.T) {
+	t.Helper()
+	old, prof := liveDisplaySize, loadInputProfileConfig
+	t.Cleanup(func() { liveDisplaySize, loadInputProfileConfig = old, prof })
+	liveDisplaySize = func() (int, int, error) { return 1920, 1080, nil }
+	loadInputProfileConfig = func() (*proto.InputProfileConfig, bool, error) {
+		return &proto.InputProfileConfig{SelectedProfileID: autoInputProfileID}, true, nil
+	}
+}
+
+func TestMCPCaptureClick(t *testing.T) {
+	preparePixelTest(t)
+	f := newObservationTest(t, nil)
+	f.call(t, "screenshot", "{}", false)
+	const base = `"mode":"capture","button":"left","captureId":"session:7"`
+	const valid = `{` + base + `,"pixelX":0,"pixelY":0}`
+	for _, args := range []string{
+		`{"button":"left","captureId":"x","pixelX":0,"pixelY":0}`,
+		`{"mode":"capture","button":"left","captureId":"bad","pixelX":0,"pixelY":0}`,
+		`{"mode":"absolute","button":"left","x":0,"y":0,"pixelX":0}`,
+		`{` + base + `,"pixelX":0}`, `{` + base + `,"pixelX":null,"pixelY":0}`,
+		`{` + base + `,"pixelX":0,"pixelY":1080}`, `{` + base + `,"pixelX":1920,"pixelY":0}`,
+		`{` + base + `,"pixelX":0,"pixelY":0,"x":0}`, `{` + base + `,"pixelX":0.1,"pixelY":0}`,
+		`{` + base + `,"pixelX":0,"pixelY":0,"coordinateSpace":"source"}`,
+	} {
+		f.call(t, "click_mouse", args, true)
+	}
+	if len(f.output.writes) != 0 || len(f.requests) != 1 {
+		t.Fatal("invalid click reached device")
+	}
+	f.call(t, "click_mouse", valid, false)
+	point := absolutePoint(.5/1920, .5/1080)
+	if !reflect.DeepEqual(f.output.writes, [][]byte{buildPointerReport(&point, 1, 0), buildPointerReport(&point, 0, 0)}) {
+		t.Fatal(f.output.writes)
+	}
+	f.output.writes = nil
+	liveDisplaySize = func() (int, int, error) { return 1280, 720, nil }
+	f.call(t, "click_mouse", valid, true)
+	liveDisplaySize = func() (int, int, error) { return 1920, 1080, nil }
+	loadInputProfileConfig = func() (*proto.InputProfileConfig, bool, error) { return nil, false, nil }
+	f.call(t, "click_mouse", valid, true)
+	if len(f.output.writes) != 0 {
+		t.Fatal("geometry mismatch sent HID")
+	}
+}
+
+func TestMCPIdenticalCrop(t *testing.T) {
+	preparePixelTest(t)
+	portal := &proto.PortalConfig{Mode: "auto", AutoArea: &proto.PortalAutoArea{SourceWidth: 1920, SourceHeight: 1080, ContentRect: proto.PortalContentRect{Left: 200, Top: 100, Width: 1500, Height: 800}}}
+	f := newObservationTest(t, portal)
+	for _, args := range []string{`{"x":5}`, `{"w":5}`, `{"h":-1}`, `{"x":null}`, `{"w":8,"h":5,"quality":0}`, `{"x":2147483647,"w":5,"h":5}`} {
+		f.call(t, "screenshot", args, true)
+		f.call(t, "press_keys", `{"keys":["KeyT"],"observe":`+args+`}`, true)
+	}
+	if len(f.requests)+len(f.output.writes) != 0 {
+		t.Fatal("bad crop sent input")
+	}
+	const crop = `{"x":11,"y":15,"w":100,"h":7}`
+	a := f.call(t, "screenshot", crop, false)
+	b := f.call(t, "press_keys", `{"keys":["KeyT"],"observe":`+crop+`}`, false)
+	if !reflect.DeepEqual(a.StructuredContent, b.StructuredContent.(map[string]any)["observation"]) {
+		t.Fatal("different geometry")
+	}
+	f.output.writes = nil
+	const click = `{"mode":"capture","button":"right","captureId":"session:8","pixelX":101,"pixelY":31}`
+	f.call(t, "click_mouse", click, false)
+	point := absolutePoint(111.5/1500, 45.5/800)
+	if !reflect.DeepEqual(f.output.writes, [][]byte{buildPointerReport(&point, 2, 0), buildPointerReport(&point, 0, 0)}) {
+		t.Fatal(f.output.writes)
+	}
+	portal.AutoArea.ContentRect.Left += 10
+	f.call(t, "click_mouse", click, true)
+	if len(f.output.writes) != 2 {
+		t.Fatal("stale portal accepted")
+	}
+}
+
+func TestCaptureEndpoints(t *testing.T) {
+	r := newTestRemote(&remoteRouteOutput{})
+	m := captureMapping{session: "s", id: "id"}
+	r.captures.remember(m, time.Now())
+	for _, mode := range []hid.PointerMode{hid.PointerModeSingleRelative, hid.PointerModeSingleTouch, hid.PointerModeUnknown} {
+		r.mouseState = func() (hid.PointerModeStatus, [4]byte, bool) {
+			return hid.PointerModeStatus{Mode: mode}, [4]byte{}, false
+		}
+		if r.checkCapture(t.Context(), m) == nil {
+			t.Fatal(mode)
+		}
+	}
+}
+
+func TestMCPDetectChange(t *testing.T) {
+	for _, tc := range []struct {
+		name, tool, args string
+		changed, outside bool
+		delay            int
+	}{
+		{"instant", "click_mouse", `"button":"left"`, true, false, 0},
+		{"delayed", "press_keys", `"keys":["KeyT"],"holdMs":1`, true, false, 35},
+		{"unchanged", "type_text", `"text":"a","delayMs":1`, false, false, 0},
+		{"alignment padding", "press_keys", `"keys":["KeyT"],"holdMs":1`, false, true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newObservationTest(t, nil)
+			var start time.Time
+			capture := captureSnapshot
+			captureSnapshot = func(ctx context.Context, req SnapshotRequest) (SnapshotHeader, []byte, error) {
+				h, _, err := capture(ctx, req)
+				if req.W == 0 {
+					return h, nil, err
+				}
+				src := image.NewGray(image.Rect(0, 0, 32, 32))
+				if len(f.requests) == 2 {
+					start = time.Now()
+				} else if tc.changed && time.Since(start) >= time.Duration(tc.delay)*time.Millisecond || tc.outside {
+					left := 6
+					if tc.outside {
+						left = 24
+					}
+					for y := 6; y < 14; y++ {
+						for x := left; x < left+8; x++ {
+							src.SetGray(x, y, color.Gray{Y: 255})
+						}
+					}
+				}
+				var buf bytes.Buffer
+				if err := jpeg.Encode(&buf, src, nil); err != nil {
+					t.Fatal(err)
+				}
+				return h, buf.Bytes(), err
+			}
+			result := f.call(t, tc.tool, fmt.Sprintf(`{%s,"observe":{"x":1,"y":1,"w":16,"h":16,"detectChange":true,"delayMs":%d}}`, tc.args, tc.delay), false)
+			var out ActionResult
+			data, _ := json.Marshal(result.StructuredContent)
+			if err := json.Unmarshal(data, &out); err != nil {
+				t.Fatal(err)
+			}
+			change := out.Observation.Change
+			if !out.Observation.OK || change == nil || change.Error != "" || change.Detected != tc.changed || !reflect.DeepEqual(f.writesAtCapture, []int{0, 0, 2, 2}) {
+				t.Fatal(string(data), f.writesAtCapture)
+			}
+		})
+	}
+}
+
+func TestBaselineFailure(t *testing.T) {
+	f := newObservationTest(t, nil)
+	captureSnapshot = func(context.Context, SnapshotRequest) (SnapshotHeader, []byte, error) {
+		return SnapshotHeader{RetCode: -13}, nil, nil
+	}
+	f.call(t, "type_text", `{"text":"a","observe":{"detectChange":true}}`, true)
+	if len(f.output.writes) != 0 {
+		t.Fatal("input before baseline")
+	}
+}
+
+func TestCaptureMappingScaledAndClipped(t *testing.T) {
+	m := captureMapping{
+		width: 310, height: 200, sourceW: 3840, sourceH: 2160,
+		content: ScreenshotContentRect{Width: 3840, Height: 2160},
+		capture: ScreenshotContentRect{Left: 0, Top: 1700, Width: 620, Height: 400},
+		profile: inputTransform{area: contentArea{width: 1, height: 1}, matrix: identityHomography()},
+	}
+	for _, p := range [][2]int{{0, 0}, {309, 0}, {0, 199}, {309, 199}} {
+		got, err := m.point(p[0], p[1])
+		want := absolutePoint(float64(2*p[0]+1)/3840, float64(1701+2*p[1])/2160)
+		if err != nil || *got != want {
+			t.Fatalf("scaled pixel %v: %v %v", p, got, err)
+		}
+	}
+	m.capture.Height = 461
+	if _, err := m.point(1, 1); err == nil {
+		t.Fatal("accepted crop beyond source")
+	}
+}
+
+func TestScreenshotAndObserveFarEdge(t *testing.T) {
+	f := newObservationTest(t, nil)
+	const crop = `{"x":1919,"y":1079,"w":1,"h":1}`
+	a := f.call(t, "screenshot", crop, false)
+	b := f.call(t, "type_text", `{"text":"a","delayMs":1,"observe":`+crop+`}`, false)
+	obs := observationResult(t, b)
+	if !reflect.DeepEqual(a.StructuredContent, b.StructuredContent.(map[string]any)["observation"]) ||
+		*obs.Capture != (ScreenshotContentRect{Left: 1888, Top: 1048, Width: 32, Height: 32}) {
+		t.Fatal(obs)
+	}
+}
+
+func TestCaptureSourceMismatch(t *testing.T) {
+	preparePixelTest(t)
+	f := newObservationTest(t, nil)
+	f.call(t, "screenshot", `{}`, false)
+	capture := captureSnapshot
+	captureSnapshot = func(ctx context.Context, in SnapshotRequest) (SnapshotHeader, []byte, error) {
+		h, data, err := capture(ctx, in)
+		h.SessionID = "new-vin"
+		return h, data, err
+	}
+	f.call(t, "click_mouse", `{"button":"left","mode":"capture","captureId":"session:7","pixelX":50,"pixelY":50}`, true)
+	if len(f.output.writes) != 0 {
+		t.Fatal("sent input after VIN restart")
+	}
+}
+
+func TestScreenChangePreservesInputAfterTimeout(t *testing.T) {
+	f := newObservationTest(t, nil)
+	capture := captureSnapshot
+	captureSnapshot = func(ctx context.Context, in SnapshotRequest) (SnapshotHeader, []byte, error) {
+		if len(f.output.writes) > 0 {
+			return snapshotContextFailure(context.DeadlineExceeded)
+		}
+		return capture(ctx, in)
+	}
+	result := f.call(t, "type_text", `{"text":"a","delayMs":1,"observe":{"delayMs":0,"detectChange":true}}`, false)
+	if observationResult(t, result).OK || len(f.output.writes) != 2 || result.StructuredContent.(map[string]any)["typed"] != float64(1) {
+		t.Fatal(result)
+	}
+}

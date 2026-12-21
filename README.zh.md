@@ -29,7 +29,7 @@ Nomad 是 Sipeed NanoKVM-Go 的一个分支，面向外出时仍需使用固定�
 
 ## 错误修复
 
-- **MCP 点击。** 向 `click_mouse` 传入坐标时，必须指定绝对模式并同时提供 `x` 和 `y`，否则请求会被拒绝。两个坐标均可为零。在指定位置右键单击时，现在只会按下右键。
+- **MCP 点击。** 使用归一化坐标时，必须指定绝对模式并同时提供 `x` 和 `y`。两个坐标均可为零。在指定位置右键单击时，现在只会按下右键。
 - **鼠标抖动器与 MCP。** 成功发送键盘或鼠标输入后，空闲时间会重新计时。截图和被拒绝的请求不会重置计时。
 - **Windows 设备识别。** 原有五个 EDID 使用相同的厂商和产品编号。Nomad 为各配置提供独立的显示器标识和型号，供 Windows 读取。摄像头也会报告自己的 USB 接口名称。Windows 也可能显示为该设备单独保存的名称。[Windows 如何选择显示名称](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/devpkey-name--device-instance-)
 - **Chrome 窗口缩放。** 打开、关闭 Chrome 侧边栏或拖动其边界时，远程画面会随可用宽度调整。此前查看器会把宽度变化误判为网页缩放。
@@ -157,6 +157,8 @@ Sipeed 提供了可选的 MCP 服务，用于截屏和发送输入。在 **Setti
 ```
 
 若只需检查某个输入框，可在 `observe` 中设置 `x`、`y`、`w` 和 `h`。以内容区域左上角为原点，单位为像素。绝对定位点击仍使用归一化坐标。默认在输入结束后等待 150 毫秒，JPEG 质量为 85，截图总超时时间为 2,000 毫秒，包含等待时间。
+
+使用 `click_mouse` 的 `mode=capture`，传入同一 MCP 会话中最近 120 秒内返回的 `captureId` 以及原始 JPEG 中从零开始的 `pixelX` 和 `pixelY`。截图和操作反馈采用相同的裁剪规则。设置 `observe.detectChange` 可以比较输入前后的指定区域。画面变化并不代表操作已完成。
 
 **分别检查输入和截图结果。** 输入成功表示 Nomad 已发送输入。如果 `structuredContent.observation.ok` 为 `false`，或截图中界面仍在切换，请先用 `screenshot` 查看当前画面，再决定是否重复操作。[局部截图示例、时间设置与截图元数据](docs/mcp-usage.md#visual-feedback-after-input)
 
