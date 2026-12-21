@@ -941,6 +941,7 @@ const hu = {
         webcamUsbDisplay: 'A webkamera bekapcsolása előtt kapcsolja ki az USB-kijelző módot.',
         webcamEndpoints: 'A webkamerához két szabad USB IN végpont szükséges.',
         mouseJiggler: {
+          remaining: 'van hátra',
           noMouse: 'Az egérmozgató ebben az elrendezésben nem működik. Válasszon egérmódot, vagy kapcsolja ki az egyvégpontos módot.',
           title: 'Egér mozgató',
           description: 'A távoli gazdagép alvó állapotának megakadályozása',

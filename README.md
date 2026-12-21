@@ -18,7 +18,7 @@ This repository contains the source and offline builds for the **Go+ running fir
 
 - **Menu bar.** Click an icon for its everyday action and hover for secondary controls. Active icons show what is running. Screen brings view-only mode, cropping and EDID selection together.
 - **Activate on Connect.** Set up each browser to start audio playback, microphone sharing, webcam sharing or Mouse Jiggler independently when it connects.
-- **Mouse Jiggler.** Sipeed’s built-in jiggler gains a toolbar toggle, a countdown and different movement depending on whether someone is viewing the desktop.
+- **[Mouse Jiggler](#mouse-jiggler).** Set a timer down to the second, then pause and resume it from the menu bar. Movement adapts to whether someone is viewing the desktop.
 - **Display profiles.** Each of Sipeed’s five display modes now advertises a distinct monitor identity. The selected EDID supplies the name and timing together.
 - **USB device names.** Advanced settings let you name the webcam and USB configuration. The composite device, audio, storage and camera have updated defaults.
 - **Offline updates.** A single Nomad bundle installs the application and matching webcam-enabled kernel. The dashboard and update screen show the Nomad build.
@@ -52,14 +52,31 @@ Browsers that support background workers can capture and encode frames in a work
 | Volume | Mute or restore the last audible level. | Adjust the playback volume. |
 | Webcam | Start or stop sharing your camera. | Choose a source or check stream statistics. |
 | Microphone | Start or stop sharing your microphone. | — |
-| Mouse Jiggler | Start or stop movement using the last mode. | Set the runtime or read the countdown. |
+| Mouse Jiggler | Start, pause or resume movement. | Set the timer or check the time left. |
 | Terminal | Open the Go+ terminal in a new tab. | — |
 
 Hover to open a menu with a mouse, or tap its arrow on a touchscreen. Under **Settings → Appearance**, **Show icon** controls shortcut visibility on the Go+. **Activate on Connect** saves a separate preference in each browser for Volume, Microphone, Webcam and Mouse Jiggler. A hidden shortcut can still start on connect. If you hide an active camera or microphone, its Appearance row offers **Stop sharing**. Using a shortcut during a session leaves the next connection’s preference intact.
 
 ### Mouse Jiggler
 
-Enable **Show icon** for Mouse Jiggler under **Settings → Appearance** to add it to a fresh menu bar. Choose relative or absolute movement under **Settings → Device → Mouse Jiggler**. The toolbar menu accepts whole hours, with **8 hours** as the default and **0** for unlimited. Changing the limit during a run restarts its countdown. The Go+ owns the timer, so the run continues after the browser closes and keeps its deadline across a reboot.
+Enable **Show icon** for Mouse Jiggler under **Settings → Appearance** to add it to a fresh menu bar. Choose relative or absolute movement under **Settings → Device → Mouse Jiggler**.
+
+**For a 30-minute run**, hover over the Mouse Jiggler icon, click the time beside **remaining**, type `30m` and press **Enter**. Click the icon to start. You can also click outside the field to save or press **Esc** to cancel.
+
+Use `h`, `m` and `s` in that order, or enter a duration as `HH:mm:ss`. A number alone means **hours**, so `30` means 30 hours.
+
+| Type | Duration |
+| --- | --- |
+| `3h` or `3` | 3 hours |
+| `30m` or `00:30:00` | 30 minutes |
+| `55s` or `00:00:55` | 55 seconds |
+| `1h30m` or `90m` | 1 hour 30 minutes |
+| `1h 30m 15s` or `01:30:15` | 1 hour 30 minutes 15 seconds |
+| `0` or `00:00:00` | Unlimited (∞) |
+
+- **Pause and resume.** Click the icon to pause. Click it again in the same tab to resume. If you pause a 30-minute timer after 10 minutes, you’ll have `00:20:00` left. Saving a different duration replaces the time left.
+- **While off or paused.** A new or reloaded tab defaults to **8 hours** (`08:00:00`). Only the tab that paused the timer remembers the time left until you reload or close it.
+- **While running.** New viewers see the live countdown. **Activate on Connect** leaves an active timer alone. The Go+ keeps counting after you close the browser and preserves the deadline across reboots.
 
 | Desktop connection | Movement while idle |
 | --- | --- |

@@ -192,7 +192,7 @@ export type MockState = {
     sshEnabled: boolean;
     mdnsEnabled: boolean;
     hdmiCaptureEnabled: boolean;
-    mouseJiggler: { enabled: boolean; mode: string; maxHours: number; startedAt: number };
+    mouseJiggler: { enabled: boolean; mode: string; maxSeconds: number; startedAt: number };
     lowPowerEnabled: boolean;
     swapEnabled: boolean;
     timezone: string;
@@ -441,7 +441,7 @@ export function createMockState(): MockState {
       sshEnabled: true,
       mdnsEnabled: true,
       hdmiCaptureEnabled: true,
-      mouseJiggler: { enabled: false, mode: 'relative', maxHours: 8, startedAt: 0 },
+      mouseJiggler: { enabled: false, mode: 'relative', maxSeconds: 8 * 3600, startedAt: 0 },
       lowPowerEnabled: false,
       swapEnabled: true,
       timezone: 'Asia/Hong_Kong',

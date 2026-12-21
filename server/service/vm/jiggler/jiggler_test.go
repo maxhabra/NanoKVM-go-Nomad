@@ -1,6 +1,7 @@
 package jiggler
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -114,7 +115,7 @@ func TestRestoreExpiryAndUnlimited(t *testing.T) {
 		if moves.Load() != before {
 			t.Fatal("moved after expiry")
 		}
-		zero, on := int32(0), true
+		zero, on := int64(0), true
 		if _, err := j.Configure(&on, "", &zero); err != nil {
 			t.Fatal(err)
 		}
@@ -122,7 +123,7 @@ func TestRestoreExpiryAndUnlimited(t *testing.T) {
 		if !j.Status().Enabled {
 			t.Fatal("unlimited run expired")
 		}
-		one := int32(1)
+		one := int64(3600)
 		if state, err := j.Configure(nil, "", &one); err != nil || !state.Enabled || state.RemainingMs != time.Hour.Milliseconds() {
 			t.Fatal("expected a fresh one-hour countdown", state, err)
 		}
@@ -144,8 +145,9 @@ func TestChangingLimitRestartsCountdown(t *testing.T) {
 		}
 		time.Sleep(2 * time.Hour)
 		j.Update()
-		for _, hours := range []int32{6, 0, 6} {
-			state, err := j.Configure(nil, "", &hours)
+		for _, hours := range []int64{6, 0, 6} {
+			seconds := hours * 3600
+			state, err := j.Configure(nil, "", &seconds)
 			if err != nil || !state.Enabled || state.ElapsedMs != 0 {
 				t.Fatal("changing the limit should start a fresh countdown", state, err)
 			}
@@ -154,13 +156,118 @@ func TestChangingLimitRestartsCountdown(t *testing.T) {
 			}
 		}
 		time.Sleep(time.Hour)
-		same := int32(6)
+		same := int64(6 * 3600)
 		if state, err := j.Configure(nil, "", &same); err != nil || state.RemainingMs != (5*time.Hour).Milliseconds() {
 			t.Fatal("repeating the saved value should preserve the countdown", state, err)
 		}
 		on = false
 		if _, err := j.Configure(&on, "", nil); err != nil {
 			t.Fatal(err)
+		}
+	})
+}
+
+func TestSecondsSurviveRestartAndExpireBeforeMovement(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "jiggler")
+		loadTimer := func() *Jiggler {
+			return testLoad(path, func(string) { t.Error("moved past deadline") }, func() time.Duration { return 30 * time.Second })
+		}
+		j := loadTimer()
+		on, seconds := true, int64(1800)
+		if state, err := j.Configure(&on, "", &seconds); err != nil || state.RemainingMs != 1800000 {
+			t.Fatal(state, err)
+		}
+		time.Sleep(3 * time.Second)
+		seconds = 55
+		if state, err := j.Configure(nil, "", &seconds); err != nil || state.RemainingMs != 55000 {
+			t.Fatal(state, err)
+		}
+		time.Sleep(20 * time.Second)
+		j.timer.Stop()
+		j = loadTimer()
+		if state := j.Status(); !state.Enabled || state.MaxSeconds != 55 || state.RemainingMs != 35000 {
+			t.Fatal(state)
+		}
+		time.Sleep(34999 * time.Millisecond)
+		if state := j.Status(); !state.Enabled || state.RemainingMs != 1 {
+			t.Fatal(state)
+		}
+		time.Sleep(time.Millisecond)
+		synctest.Wait()
+		// Read the persisted state before Status can itself trigger expiry.
+		if state := loadTimer().Status(); state.Enabled || state.MaxSeconds != 55 {
+			t.Fatal(state)
+		}
+		if j.config.StartedAt != 0 {
+			t.Fatal("timer did not stop the run")
+		}
+	})
+}
+
+func TestLegacyHoursAndInvalidLimits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "jiggler")
+		data := fmt.Sprintf(`{"mode":"relative","maxHours":2,"startedAt":%d}`, time.Now().Add(-time.Hour).UnixMilli())
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		j := testLoad(path, func(string) {}, func() time.Duration { return 0 })
+		defer j.timer.Stop()
+		for _, invalid := range []int64{-1, maxRuntimeSeconds + 1} {
+			if _, err := j.Configure(nil, "", &invalid); err == nil {
+				t.Fatal("accepted invalid seconds", invalid)
+			}
+		}
+		if state := j.Status(); state.MaxSeconds != 7200 || state.RemainingMs != 3600000 {
+			t.Fatal(state)
+		}
+	})
+}
+
+func TestPauseResumeAndSecondViewer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		j := testLoad(filepath.Join(t.TempDir(), "jiggler"), func(string) {}, func() time.Duration { return 0 })
+		const halfHour = 1800000
+		if state, err := j.Start(halfHour); err != nil || state.RemainingMs != halfHour {
+			t.Fatal(state, err)
+		}
+		time.Sleep(5*time.Minute + 250*time.Millisecond)
+		const left = 1499750
+		// A different tab with Activate on Connect must join without resetting.
+		if state, err := j.Start(28800000); err != nil || state.RemainingMs != left {
+			t.Fatal(state, err)
+		}
+		off := false
+		paused, err := j.Configure(&off, "", nil)
+		if err != nil || paused.Enabled || paused.PausedMs == nil || *paused.PausedMs != left {
+			t.Fatal(paused, err)
+		}
+		time.Sleep(time.Hour)
+		if state := j.Status(); state.Enabled || state.PausedMs != nil {
+			t.Fatal("pause leaked to another viewer", state)
+		}
+		if state, err := j.Start(*paused.PausedMs); err != nil || state.RemainingMs != left {
+			t.Fatal(state, err)
+		}
+		time.Sleep((left - 1) * time.Millisecond)
+		last, err := j.Configure(&off, "", nil)
+		if err != nil || last.PausedMs == nil || *last.PausedMs != 1 {
+			t.Fatal(last, err)
+		}
+		if state, err := j.Start(*last.PausedMs); err != nil || state.RemainingMs != 1 {
+			t.Fatal(state, err)
+		}
+		time.Sleep(time.Millisecond)
+		synctest.Wait()
+		if state, err := j.Configure(&off, "", nil); err != nil || state.PausedMs != nil || state.Enabled {
+			t.Fatal("expired timer became an unlimited pause", state, err)
+		}
+		if state, err := j.Start(0); err != nil || !state.Enabled || state.MaxSeconds != 0 {
+			t.Fatal(state, err)
+		}
+		if state, err := j.Configure(&off, "", nil); err != nil || state.PausedMs == nil || *state.PausedMs != 0 {
+			t.Fatal("unlimited timer did not pause", state, err)
 		}
 	})
 }

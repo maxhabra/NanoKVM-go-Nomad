@@ -1,6 +1,7 @@
 import { http } from 'msw';
 
 import { keyboardLayoutGroups } from '../../lib/keyboard-layouts.ts';
+import { maxJigglerSeconds } from '../../lib/jiggler-duration.ts';
 
 import {
   fail,
@@ -302,13 +303,13 @@ const fingerRobotDebugTestFields = new Set([
 export function createDeviceHandlers(origin: string, state: MockState) {
   function jigglerStatus() {
     const config = state.vm.mouseJiggler;
-    const remainingMs = config.enabled && config.maxHours > 0
-      ? Math.max(0, config.startedAt + config.maxHours * 3600000 - Date.now())
+    const remainingMs = config.enabled && config.maxSeconds > 0
+      ? Math.max(0, config.startedAt + config.maxSeconds * 1000 - Date.now())
       : 0;
-    if (config.maxHours > 0 && !remainingMs) config.enabled = false;
+    if (config.maxSeconds > 0 && !remainingMs) config.enabled = false;
     const pointer = state.hid.pointerMode;
     const blockedByPointerMode = !!pointer.singleEndpoint && (pointer.mode === 'touch-screen' || pointer.mode === 'digitizer-stylus');
-    return { ...config, blockedByPointerMode, remainingMs, elapsedMs: config.enabled ? Date.now() - config.startedAt : 0 };
+    return { ...config, maxHours: Math.ceil(config.maxSeconds / 3600), blockedByPointerMode, remainingMs, elapsedMs: config.enabled ? Date.now() - config.startedAt : 0 };
   }
 
   return [
@@ -604,20 +605,42 @@ export function createDeviceHandlers(origin: string, state: MockState) {
       const body = await readJsonObject(request);
       const enabled = readBoolean(body, 'enabled');
       const mode = readString(body, 'mode');
+      const startMs = readNumber(body, 'startMs');
       const hours = readNumber(body, 'maxHours');
+      const requested = readNumber(body, 'maxSeconds');
+      const seconds = requested ?? (hours === null ? null : hours * 3600);
+      if ((hours !== null && (requested !== null || !Number.isInteger(hours))) ||
+          (seconds !== null && (!Number.isInteger(seconds) || seconds < 0 || seconds > maxJigglerSeconds))) {
+        return fail(-1, 'invalid arguments', jigglerStatus());
+      }
       const config = state.vm.mouseJiggler;
       const status = jigglerStatus();
+      if (startMs !== null) {
+        if (!Number.isInteger(startMs) || startMs < 0 || startMs > maxJigglerSeconds * 1000 ||
+            enabled !== null || seconds !== null || mode !== null) {
+          return fail(-1, 'invalid arguments', status);
+        }
+        if (config.enabled) return ok(status);
+        if (status.blockedByPointerMode) {
+          return fail(-3, 'Mouse Jiggler requires a USB mouse endpoint.', status);
+        }
+        config.enabled = true;
+        config.maxSeconds = Math.ceil(startMs / 1000);
+        config.startedAt = Date.now() - (config.maxSeconds * 1000 - startMs);
+        return ok(jigglerStatus());
+      }
       if (status.blockedByPointerMode && enabled === true) {
         return fail(-3, 'Mouse Jiggler requires a USB mouse endpoint.', status);
       }
       if (enabled === true && !config.enabled) config.startedAt = Date.now();
       if (enabled !== null) config.enabled = enabled;
       if (mode) config.mode = mode;
-      if (hours !== null && hours !== config.maxHours) {
-        config.maxHours = hours;
+      if (seconds !== null && seconds !== config.maxSeconds) {
+        config.maxSeconds = seconds;
         if (config.enabled) config.startedAt = Date.now();
       }
-      return ok(jigglerStatus());
+      const result = jigglerStatus();
+      return ok(enabled === false && status.enabled ? { ...result, pausedMs: status.remainingMs } : result);
     }),
     http.get(`${origin}/api/vm/hostname`, () => ok({ hostname: state.vm.hostname })),
     http.post(`${origin}/api/vm/hostname`, async ({ request }) => {

@@ -102,6 +102,28 @@ after(async () => {
   await vite.close();
 });
 
+test('only the pausing viewer receives the remainder and another start preserves the deadline', async (t) => {
+  installHandlers();
+  let now = 1000000;
+  t.mock.method(Date, 'now', () => now);
+  const url = `${origin}/api/vm/mouse-jiggler`;
+  const post = (body) => fetchJson(url, { method: 'POST', body: JSON.stringify(body) });
+  assert.equal((await post({ startMs: 1800000 })).data.remainingMs, 1800000);
+  now += 600123;
+  assert.equal((await post({ startMs: 28800000 })).data.remainingMs, 1199877);
+  const pause = await post({ enabled: false });
+  assert.equal(pause.data.pausedMs, 1199877);
+  now += 60000;
+  const off = (await fetchJson(url)).data;
+  assert.equal(off.enabled, false);
+  assert.equal(off.pausedMs, undefined);
+  assert.equal((await post({ startMs: pause.data.pausedMs })).data.remainingMs, 1199877);
+  now += 1199877;
+  assert.equal((await fetchJson(url)).data.enabled, false);
+  assert.equal((await post({ startMs: 0 })).data.enabled, true);
+  assert.equal((await post({ enabled: false })).data.pausedMs, 0);
+});
+
 test('storage media keeps shared files readable and blocks writes until eject', async () => {
   installHandlers();
   let response = await fetchJson(`${origin}/api/storage/media/state`);

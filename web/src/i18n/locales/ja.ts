@@ -934,6 +934,7 @@ const ja = {
         webcamUsbDisplay: 'ウェブカメラを有効にする前に USB ディスプレイモードをオフにしてください。',
         webcamEndpoints: 'ウェブカメラには空き USB IN エンドポイントが 2 つ必要です。',
         mouseJiggler: {
+          remaining: '残り',
           noMouse: 'この構成ではマウスジグラーを使用できません。マウスモードを選択するか、単一エンドポイントモードをオフにしてください。',
           title: 'マウスジグラー',
           description: 'リモートホストの休止を防ぐ',

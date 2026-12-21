@@ -181,7 +181,7 @@ export function getMouseJiggler() {
 }
 
 // set mouse jiggler
-export function setMouseJiggler(changes: { enabled?: boolean; mode?: string; maxHours?: number }) {
+export function setMouseJiggler(changes: { startMs: number } | { enabled?: boolean; mode?: string; maxSeconds?: number }) {
   return http.post('/api/vm/mouse-jiggler', changes);
 }
 

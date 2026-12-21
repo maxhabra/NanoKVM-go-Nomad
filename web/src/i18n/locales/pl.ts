@@ -932,6 +932,7 @@ const pl = {
         webcamUsbDisplay: 'Przed włączeniem kamery wyłącz tryb wyświetlacza USB.',
         webcamEndpoints: 'Kamera wymaga dwóch wolnych punktów końcowych USB IN.',
         mouseJiggler: {
+          remaining: 'pozostało',
           noMouse: 'Symulator ruchu myszy nie działa w tej konfiguracji. Wybierz tryb myszy lub wyłącz tryb pojedynczego punktu końcowego.',
           title: 'Jiggler myszy',
           description: 'Uniemożliwia uśpienie zdalnego hosta',

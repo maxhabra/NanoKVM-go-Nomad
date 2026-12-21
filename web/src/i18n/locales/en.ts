@@ -935,6 +935,7 @@ const en = {
         webcamUsbDisplay: 'Turn off USB display mode before enabling Webcam.',
         webcamEndpoints: 'Webcam requires two free USB IN endpoints.',
         mouseJiggler: {
+          remaining: 'remaining',
           noMouse: 'Mouse Jiggler cannot run with this layout. Select a mouse mode or turn off single-endpoint mode.',
           title: 'Mouse Jiggler',
           description: 'Prevent the remote host from sleeping',

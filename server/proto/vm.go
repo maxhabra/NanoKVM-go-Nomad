@@ -193,9 +193,11 @@ type GetSSHStateRsp struct {
 }
 
 type SetMouseJigglerReq struct {
-	Enabled  *bool  `json:"enabled" form:"enabled"`
-	Mode     string `json:"mode" form:"mode" validate:"omitempty,oneof=relative absolute"`
-	MaxHours *int32 `json:"maxHours" form:"maxHours" validate:"omitempty,gte=0"`
+	Enabled    *bool  `json:"enabled" form:"enabled"`
+	Mode       string `json:"mode" form:"mode" validate:"omitempty,oneof=relative absolute"`
+	MaxHours   *int32 `json:"maxHours" form:"maxHours" validate:"excluded_with=MaxSeconds,omitempty,gte=0"`
+	MaxSeconds *int64 `json:"maxSeconds" form:"maxSeconds" validate:"omitempty,gte=0,lte=7730941129200"`
+	StartMs    *int64 `json:"startMs" form:"startMs" validate:"excluded_with=Enabled Mode MaxHours MaxSeconds,omitempty,gte=0,lte=7730941129200000"`
 }
 
 type GetMdnsStateRsp struct {

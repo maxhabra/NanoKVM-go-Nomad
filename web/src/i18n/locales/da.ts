@@ -931,6 +931,7 @@ const da = {
         webcamUsbDisplay: 'Slå USB-skærmtilstand fra, før du aktiverer webkameraet.',
         webcamEndpoints: 'Webkameraet kræver to ledige USB IN-endepunkter.',
         mouseJiggler: {
+          remaining: 'tilbage',
           noMouse: 'Musen kan ikke holdes i bevægelse med denne opsætning. Vælg en musetilstand, eller slå tilstanden med ét endepunkt fra.',
           title: 'Mus Jiggler',
           description: 'Forhindrer fjernværten i at sove',
