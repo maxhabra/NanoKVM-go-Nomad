@@ -14,6 +14,7 @@ const aiSession = hid.InternalInputSessionAI
 
 type Remote struct {
 	captures           captureRegistry
+	typing             typingRegistry
 	keyboardLayoutPath string
 	router             *inputrouter.Router
 	mouseState         func() (hid.PointerModeStatus, [4]byte, bool)
@@ -33,28 +34,12 @@ func (r *Remote) releaseInput() {
 	_ = r.router.ReleaseInputSession(aiSession, "AI action complete")
 }
 
-func (r *Remote) TypeText(text string, delay time.Duration) (int, error) {
+func (r *Remote) planText(text string) (keyboardlayout.TextPlan, error) {
 	layout, err := keyboardlayout.Load(r.keyboardLayoutPath)
 	if err != nil {
-		return 0, fmt.Errorf("load target keyboard layout: %w", err)
+		return keyboardlayout.TextPlan{}, fmt.Errorf("load target keyboard layout: %w", err)
 	}
-	plan, err := layout.Plan(text)
-	if err != nil {
-		return 0, err
-	}
-
-	r.hidMu.Lock()
-	defer r.hidMu.Unlock()
-	defer r.releaseInput()
-	for _, stroke := range plan.Strokes {
-		for _, report := range [][]byte{stroke.Report(), keyUpReport} {
-			if err := r.router.RouteVirtualKeyboardSession(aiSession, report); err != nil {
-				return 0, err
-			}
-			time.Sleep(delay)
-		}
-	}
-	return plan.ReplacedCount, nil
+	return layout.Plan(text)
 }
 
 func (r *Remote) PressKeys(keys []string, hold time.Duration) error {

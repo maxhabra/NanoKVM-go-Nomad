@@ -13,6 +13,7 @@ This repository contains the source and offline builds for the **Go+ running fir
 - **USB webcam sharing.** Present a browser camera to the workstation as a 720p USB webcam. The stream adapts to the available upload bandwidth and reports live delivery statistics.
 - **Target keyboard layouts.** Choose from 11 layouts for dashboard Paste and MCP text entry, including Canadian French, Canadian Multilingual Standard and Microsoft Pinyin.
 - **[MCP visual feedback](#mcp-visual-feedback).** Click, press a shortcut or type text and get a fresh screenshot or crop in the same call. A client can check the result without a second request.
+- **[MCP typing recovery](#mcp-typing-recovery).** Check or stop a long paste after a disconnect. Protected retries return progress without typing twice.
 - **[Additional Compatability](#additional-compatability).** Web Paste and MCP can substitute common punctuation and spaces that the selected keyboard layout cannot type. This setting is on by default for all 11 layouts.
 - **USB endpoint management.** See how many of the Go+’s seven USB IN endpoints are available. The mouse uses one endpoint by default.
 
@@ -146,6 +147,14 @@ For example, paste `C’est déjà l’été.` with **Canadian French** selected
 Both text-entry paths accept up to 1,024 characters per request and validate the entire string before typing. If any characters remain unsupported, Nomad lists their Unicode values and sends no keys. A newline sends Enter and a tab sends Tab. The Pinyin profile requires Microsoft Pinyin in Chinese mode with Full Pinyin and V-mode enabled on the workstation. It can enter mixed Chinese and Latin text using printable characters in the Unicode Basic Multilingual Plane.
 
 Sipeed provides the optional MCP service for screen capture and input. Enable **Settings → AI → MCP Service** and connect your client to `https://<device>/api/mcp` with the generated API key. Nomad’s `type_text` uses the saved layout. Use `press_keys` for physical key combinations. Memory and OCR tools require the separate **Memory Fabric** setting. [MCP setup, tools and examples](docs/mcp-usage.md)
+
+#### MCP typing recovery
+
+With MCP server v1.2.0, generate a fresh `operationId` before sending a long `type_text` call. If the connection drops, reconnect and call `type_text_status` with that ID. Use `cancel_type_text` to stop, then inspect the field. IDs survive reconnects for ten minutes after typing ends and disappear on server restart. [Examples and recovery limits](docs/mcp-usage.md#typing-recovery)
+
+In three simulated retries of a 1,024-character block, protection cut USB keyboard reports from 4,096 to 2,048 each time. On a Go+, retries during and after a real disconnect left exactly 1,024 characters in Notepad. The default stays at 30 ms per report. [Results and shorter delay tests](docs/mcp-typing-recovery.md)
+
+In a [local model test](docs/mcp-typing-recovery.md#client-guidance), a client required to choose a tool selected a full screenshot in 12 of 12 recovery cases after the guidance update, up from 0 of 12. When the model could answer in prose, it requested the screenshot in 6 of 12 cases. Clients should save the ID themselves and check status after a lost reply.
 
 #### MCP visual feedback
 

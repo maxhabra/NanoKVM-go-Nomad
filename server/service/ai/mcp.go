@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"NanoKVM-Server/service/media"
 
@@ -13,11 +14,12 @@ import (
 )
 
 // Version the MCP tool surface independently of firmware and the MCP protocol.
-const mcpServerVersion = "v1.1.0"
+const mcpServerVersion = "v1.2.0"
 
 const mcpInstructions = `Control the remote computer via USB keyboard and mouse. Use screenshot for a live HDMI view when the target or focus is uncertain. Memory Fabric tools, when listed, read stored history and OCR that may be stale.
-Reuse a verified view and group predictable input while focus is stable. Skip observation for predictable intermediate actions. For navigation, dialogs or important edits, add observe to press_keys, click_mouse or type_text. Inspect the returned JPEG directly. Crop known regions. Use click_mouse in capture mode for pixels in that image.
-Success confirms dispatch only. Correct rejected arguments before resubmitting. After uncertain input, a failed observation or a screen still in transition, use screenshot before considering a retry. Typing may continue after a client timeout. Never replay input just to get an image.`
+Reuse a verified view and group predictable input while focus is stable. Skip observation for predictable intermediate actions. For navigation, dialogs or important edits, add observe to press_keys, click_mouse or type_text. Inspect the returned JPEG directly. If it verifies the task, stop. Crop only known regions. Use click_mouse in capture mode for pixels in that image.
+Success confirms dispatch only. If the image is missing or still changing, use screenshot. Never repeat input to get an image.
+Before a long or retryable type_text, save a fresh operationId. If the reply is lost, call type_text_status with that ID first. While running, keep focus and wait, or use cancel_type_text to stop. If interrupted, untracked or unknown, inspect the field with screenshot before correcting it. Never replay blindly.`
 
 const (
 	defaultTypeDelayMS  = 30
@@ -27,9 +29,10 @@ const (
 )
 
 type TypeTextParams struct {
-	Text    string             `json:"text" jsonschema:"Up to 1024 Unicode code points. Newline sends Enter and tab sends Tab."`
-	DelayMS int                `json:"delayMs,omitempty" jsonschema:"Milliseconds between USB keyboard reports. Omitted or nonpositive uses 30, capped at 1000. Use observe.delayMs for capture timing."`
-	Observe *ObservationParams `json:"observe,omitempty"`
+	OperationID string             `json:"operationId,omitempty" jsonschema:"For a long paste generate and save a unique random ID before sending. Omit for unprotected input. Use only with the same text and options. Expires 10 minutes after typing ends or on server restart."`
+	Text        string             `json:"text" jsonschema:"Up to 1024 Unicode code points. Newline sends Enter and tab sends Tab."`
+	DelayMS     int                `json:"delayMs,omitempty" jsonschema:"Milliseconds between USB keyboard reports. Omitted or nonpositive uses 30, capped at 1000. Use observe.delayMs for capture timing."`
+	Observe     *ObservationParams `json:"observe,omitempty"`
 }
 
 type ActionResult struct {
@@ -38,11 +41,25 @@ type ActionResult struct {
 }
 
 type TypeTextResult struct {
-	Observation   *ScreenshotResult `json:"observation,omitempty"`
-	Typed         int               `json:"typed"`
-	Skipped       string            `json:"skipped,omitempty"`
-	SkippedCount  int               `json:"skippedCount"`
-	ReplacedCount int               `json:"replacedCount,omitempty"`
+	TypingProgress
+	Observation *ScreenshotResult `json:"observation,omitempty"`
+	Skipped     string            `json:"skipped,omitempty"`
+}
+
+// Status and cancellation never return images, even for a paste with observe.
+type TypingProgress struct {
+	OperationID      string `json:"operationId,omitempty"`
+	Status           string `json:"status,omitempty"`
+	Total            int    `json:"total,omitempty"`
+	Reason           string `json:"reason,omitempty"`
+	NextStep         string `json:"nextStep,omitempty"`
+	PartialCharacter bool   `json:"partialCharacter,omitempty"`
+	CancelRequested  bool   `json:"cancelRequested,omitempty"`
+	ReleaseFailed    bool   `json:"releaseFailed,omitempty"`
+	ExpiresAt        string `json:"expiresAt,omitempty"`
+	Typed            int    `json:"typed"`
+	SkippedCount     int    `json:"skippedCount"`
+	ReplacedCount    int    `json:"replacedCount,omitempty"`
 }
 
 type PressKeysParams struct {
@@ -197,15 +214,28 @@ func NewMCPHandler() http.Handler {
 
 func registerTools(server *mcp.Server, remote *Remote, limiter *toolRateLimiter) map[string]struct{} {
 	names := make(map[string]struct{})
+	// Keep a copied discovery example harmless. A real request supplies the text.
+	typingSchema := actionSchema(TypeTextParams{Text: "", Observe: &ObservationParams{}})
+	typingSchema.Properties["operationId"].Pattern = typingIDPattern
 	registerControlTool(names, server, &mcp.Tool{
 		Name: "type_text",
-		Description: "Type a block of text into the focused field using the configured target keyboard layout. Match the host layout and keep Caps Lock off. " +
+		Description: "Enter new text once in the focused field. Never retype to verify. Match the configured keyboard layout to the host and keep Caps Lock off. " +
 			"Compatible punctuation may substitute characters (check replacedCount). Other unsupported characters fail before typing. " +
-			"Use observe to verify the field. Omit it for predictable intermediate text. The typed count confirms dispatch only. Inspect with screenshot before retrying uncertain input.",
-		InputSchema: actionSchema(TypeTextParams{Text: "Hello", Observe: &ObservationParams{
-			ScreenshotParams: ScreenshotParams{X: 100, Y: 200, W: 480, H: 80, Quality: 90},
-		}}),
+			"When asked to verify, include observe: {} in this call and inspect the returned image. Omit observe for predictable intermediate text. Save a fresh operationId for long or retryable text. For a lost reply, query type_text_status first. Only identical requests with a retained ID are deduplicated. If untracked, inspect with screenshot. Counts confirm dispatch only.",
+		InputSchema: typingSchema,
 	}, typeTextHandler(remote, limiter))
+	registerControlTool(names, server, &mcp.Tool{
+		Name:        "type_text_status",
+		Description: "Check progress after a timeout or reconnect without stopping the paste or sending keys. Use the saved operationId. While running, keep focus and poll sparingly. For completed, interrupted or unknown results use screenshot if verification is needed. A partial character may already be visible.",
+		InputSchema: typingIDSchema(),
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+	}, typingControlHandler(remote, limiter, false))
+	registerControlTool(names, server, &mcp.Tool{
+		Name:        "cancel_type_text",
+		Description: "Only when explicitly asked to stop a paste, request cancellation with its saved operationId. For progress use type_text_status instead. Existing text stays. If still running, check type_text_status until it ends. Inspect with screenshot before correcting. If releaseFailed, verify keyboard state first.",
+		InputSchema: typingIDSchema(),
+		Annotations: &mcp.ToolAnnotations{IdempotentHint: true},
+	}, typingControlHandler(remote, limiter, true))
 	registerControlTool(names, server, &mcp.Tool{
 		Name: "press_keys",
 		Description: "Press and release one key or shortcut. Include observe to inspect a menu, dialog or new application in the same call. " +
@@ -224,8 +254,8 @@ func registerTools(server *mcp.Server, remote *Remote, limiter *toolRateLimiter)
 	}, scrollMouseHandler(remote, limiter))
 	registerControlTool(names, server, &mcp.Tool{
 		Name: "screenshot",
-		Description: "Capture a fresh HDMI JPEG for initial inspection, uncertain focus or recovery after a failed or transitional observation. " +
-			"Use {} for the full view or x/y/w/h in content pixels for a crop. For feedback on click_mouse, press_keys or type_text prefer their observe option. " +
+		Description: "Inspect the live HDMI screen for uncertain focus, interrupted typing, unknown IDs or a failed observation. Never retype to verify. " +
+			"Use {} unless you know the crop x/y/w/h in content pixels. For feedback on click_mouse, press_keys or type_text prefer their observe option. " +
 			"Use captureId with click_mouse mode=capture in this session within 120 seconds.",
 		InputSchema: screenshotSchema(),
 	}, remote.screenshotHandler(limiter))
@@ -261,31 +291,40 @@ func typeTextHandler(remote *Remote, limiter *toolRateLimiter) mcp.ToolHandlerFo
 		if err := input.Observe.validate(); err != nil {
 			return nil, TypeTextResult{}, err
 		}
-		if err := checkRate(limiter, "type_text"); err != nil {
-			return nil, TypeTextResult{}, err
-		}
-
-		textRunes := []rune(input.Text)
-		if len(textRunes) > maxTypeTextRunes {
+		if utf8.RuneCountInString(input.Text) > maxTypeTextRunes {
 			return nil, TypeTextResult{}, fmt.Errorf("text exceeds maximum length of %d runes", maxTypeTextRunes)
 		}
-
-		baseline, err := beforeInput(ctx, limiter, input.Observe)
+		input.DelayMS = clampDelayMS(input.DelayMS, defaultTypeDelayMS)
+		op, previous, err := remote.typing.begin(input, limiter)
+		if previous != nil {
+			return nil, TypeTextResult{TypingProgress: *previous}, nil
+		}
 		if err != nil {
 			return nil, TypeTextResult{}, err
 		}
-		replaced, err := remote.TypeText(input.Text, time.Duration(clampDelayMS(input.DelayMS, defaultTypeDelayMS))*time.Millisecond)
+
+		plan, err := remote.planText(input.Text)
 		if err != nil {
+			op.finish("invalid_text", false)
 			return nil, TypeTextResult{}, err
 		}
-
+		baseline, err := op.captureBaseline(ctx, limiter, input.Observe)
+		if op != nil && op.snapshot(false).CancelRequested {
+			return nil, TypeTextResult{TypingProgress: op.finish("cancelled", false)}, nil
+		}
+		if err != nil {
+			op.finish("baseline_failed", false)
+			return nil, TypeTextResult{}, err
+		}
+		progress, err := remote.dispatchText(plan, time.Duration(input.DelayMS)*time.Millisecond, op)
+		out := TypeTextResult{TypingProgress: progress}
+		if err != nil || out.Status == "interrupted" {
+			return nil, out, err
+		}
 		result, observation := observeAfterInput(ctx, limiter, input.Observe, baseline)
 		remote.registerCapture(req, observation)
-		return result, TypeTextResult{
-			Observation:   observation,
-			Typed:         len(textRunes),
-			ReplacedCount: replaced,
-		}, nil
+		out.Observation = observation
+		return result, out, nil
 	}
 }
 

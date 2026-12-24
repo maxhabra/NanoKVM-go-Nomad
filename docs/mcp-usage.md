@@ -107,14 +107,18 @@ independently of the device firmware and negotiated MCP protocol.
 After upgrading, disconnect and reconnect the MCP client. Restart any bridge
 that caches tool definitions, refresh the tool list and start a new chat if
 the old descriptions persist. Check the [handshake](#curl-smoke-test) for
-`serverInfo.name` of `nanokvm-remote-control`, version `v1.1.0` for this revision,
+`serverInfo.name` of `nanokvm-remote-control`, version `v1.2.0` for this revision,
 and `instructions`. Look for `observe` in the descriptions and input schemas of
-all three input actions below. Use a new capture after reconnecting.
+all three input actions below. Check for `operationId`, `type_text_status` and
+`cancel_type_text`. After reconnecting, check any pending paste first. Use a
+new capture for visual checks because capture IDs belong to the old session.
 
 | Task | First choice |
 | --- | --- |
 | Identify the current window, target or focus | Call `screenshot` with `{}` unless you already have a verified view. |
 | Enter text in a known field | Send a block with `type_text`. Omit captures during predictable intermediate input. |
+| Recover a long paste | Save a fresh `operationId` before calling `type_text`. On reconnect, query `type_text_status` first. |
+| Stop a running paste | Call `cancel_type_text` with the saved ID only when a stop is intended. Check for a terminal state before editing. |
 | Check the result of a click, shortcut or edit | Include `observe` on `click_mouse`, `press_keys` or `type_text`. Inspect that JPEG directly. Crop a known region. |
 | Click a control visible in a crop | Pass its original JPEG pixels and `captureId` to `click_mouse` in capture mode. |
 | Recover from a missing image or a transition | Let the UI respond, then use `screenshot` before considering another input attempt. |
@@ -313,6 +317,7 @@ Fields:
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
+| `operationId` | string | no | Fresh opaque ID for [retry protection](#typing-recovery). Start with an ASCII letter or digit, followed by up to 63 ASCII letters, digits or `._:-`. |
 | `text` | string | yes | Up to 1,024 Unicode code points. An unsupported character returns an error before any keys are sent. |
 | `delayMs` | integer | no | Milliseconds between HID reports. Omitted or nonpositive values select `30`. Maximum `1000`. |
 | `observe` | object | no | [Inspect the screen after typing](#visual-feedback-after-input). |
@@ -329,6 +334,78 @@ Result:
 `typed` counts input code points. If substitutions occurred, `replacedCount`
 reports the number of input characters changed. A single ellipsis expanded to
 three periods counts as one replacement.
+
+#### Typing recovery
+
+For each intended block, generate and save a new random ID before sending
+`type_text`. Never put secrets or the text itself in an ID. Without an ID the
+original synchronous response above applies and there is no recovery record.
+For automated clients, generate the ID in the client before the first request
+and retain it with the pending action. Replace the sample UUID below. The
+discovery example deliberately sends an empty string and supplies no reusable ID.
+Web Paste uses the same layout encoder and has no MCP operation ID.
+
+```json
+{"operationId":"48f7ffa8-0e56-4c7a-8afb-a4227f6926ec","text":"Montréal, Québec"}
+```
+
+The first call waits for dispatch and any requested observation. Disconnecting
+does not stop a paste already in progress. Reconnect to the same device and
+call **`type_text_status`** with just the ID. **`cancel_type_text`** accepts the same
+arguments when you explicitly want to stop.
+
+```json
+{"operationId":"48f7ffa8-0e56-4c7a-8afb-a4227f6926ec"}
+```
+
+Both tools return the current dispatch state without a JPEG. Status is
+read-only. Repeating a stop request is idempotent. For example, a status query
+partway through the block might return
+
+```json
+{"operationId":"48f7ffa8-0e56-4c7a-8afb-a4227f6926ec","status":"running","typed":7,"total":16,"skippedCount":0}
+```
+
+| State | Client action |
+| --- | --- |
+| `running` | Keep focus in the field. Poll occasionally. To stop, call `cancel_type_text` once and check again until terminal. |
+| `completed` | All planned reports were dispatched. Verify important edits on screen. A failed or missing observation can be replaced with `screenshot`. |
+| `interrupted` | Read `reason` and `nextStep`, then inspect the field. Correct only what is missing or wrong, using a fresh ID for new input. |
+| Unknown or expired ID | The server cannot tell whether keys were sent. Inspect the screen and check for ongoing input before deciding what to do. Never automatically resubmit. |
+
+- `typed` counts input code points after their final key-up. `total` is the
+  original length (omitted for zero). A multi-stroke character counts once,
+  and CRLF advances by two on one Enter. `replacedCount` describes the plan.
+  A host can accept a key on key-down, so `partialCharacter: true` warns
+  that the next character may already be visible. Never slice a retry at
+  `typed` without checking the field.
+- `cancelRequested: true` acknowledges a stop request. A stop can cancel a pending
+  change-detection baseline before the first key. The server also checks
+  between reports and attempts to release held keys. A final stroke may
+  already have completed. Cancellation leaves existing text in place.
+  If `releaseFailed: true`, verify the keyboard state before further input.
+- Interruption reasons include `invalid_text`, `baseline_failed` and `input_busy`
+  before dispatch, or `cancelled`, `dispatch_failed` and `release_failed`.
+  The first call can return a tool error for invalid text or a failed baseline.
+  Argument validation errors can occur before an ID is reserved.
+- While the ID exists, repeating the same text, effective delay and observation
+  options returns status only. It sends no keys and captures no image. A changed
+  request is rejected. A different paste cannot start while a tracked one runs.
+  Terminal status can be available before the first call finishes its observation.
+- IDs are shared across authenticated connections to the same server process.
+  The in-memory registry keeps a keyed request fingerprint and progress metadata.
+  It stores no input text, key sequence or screenshot. Running IDs stay valid.
+  Terminal records expire at `expiresAt` (UTC, ten minutes after dispatch ends).
+  At 256 records the server refuses new IDs until space is available.
+  Restarting the server clears all records. An expired or forgotten ID used with
+  `type_text` can start a new paste.
+
+If the client lost the entire response, ask for status first. If it received
+`completed` with a failed observation, skip the status call and use
+`screenshot` directly. Send `{}` unless you have verified crop coordinates.
+A clear image returned with the action already satisfies a visual check.
+
+See [disconnect, cancellation and timing measurements](mcp-typing-recovery.md).
 
 ### `press_keys`
 
@@ -756,6 +833,7 @@ grep -Eo '"name":"[^"]+"' "$OUT/tools-list.sse"
 Expected built-in tools, plus the eight [memory tools](#switches-and-tool-availability) when available.
 
 ```text
+cancel_type_text
 click_mouse
 media_session_close
 media_session_create
@@ -766,6 +844,7 @@ press_keys
 screenshot
 scroll_mouse
 type_text
+type_text_status
 ```
 
 Capture a screenshot:

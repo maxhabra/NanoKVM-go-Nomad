@@ -123,7 +123,10 @@ var compatiblePunctuation = map[rune]string{
 }
 
 type TextPlan struct {
-	Strokes       []Stroke
+	Strokes []Stroke
+	// StrokeEnds[i] is the number of completed strokes needed for the
+	// first i+1 input runes. Both halves of CRLF finish on the same Enter.
+	StrokeEnds    []int
 	ReplacedCount int // Number of input characters replaced, even when one expands to three.
 }
 
@@ -137,18 +140,24 @@ func (l Layout) Plan(text string) (TextPlan, error) {
 	var plan TextPlan
 	var unsupported []string
 	seen := make(map[rune]bool)
-	for _, char := range strings.ReplaceAll(text, "\r\n", "\n") {
-		if l.appendNative(&plan, char) {
+	for i, char := range text {
+		if char == '\r' && i+1 < len(text) && text[i+1] == '\n' {
 			continue
 		}
-		if l.CompatiblePunctuation && l.appendReplacement(&plan, char) {
+		if !l.appendNative(&plan, char) {
+			if !l.CompatiblePunctuation || !l.appendReplacement(&plan, char) {
+				if !seen[char] {
+					seen[char] = true
+					unsupported = append(unsupported, fmt.Sprintf("%U", char))
+				}
+				continue
+			}
 			plan.ReplacedCount++
-			continue
 		}
-		if !seen[char] {
-			seen[char] = true
-			unsupported = append(unsupported, fmt.Sprintf("%U", char))
+		if char == '\n' && i > 0 && text[i-1] == '\r' {
+			plan.StrokeEnds = append(plan.StrokeEnds, len(plan.Strokes))
 		}
+		plan.StrokeEnds = append(plan.StrokeEnds, len(plan.Strokes))
 	}
 	if len(unsupported) != 0 {
 		codes := strings.Join(unsupported, ", ")

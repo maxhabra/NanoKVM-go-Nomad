@@ -46,7 +46,8 @@ func screenshotSchema() *jsonschema.Schema {
 		panic(err)
 	}
 	configureScreenshotSchema(schema)
-	schema.Examples = []any{ScreenshotParams{}, ScreenshotParams{X: 100, Y: 200, W: 480, H: 80, Quality: 90}}
+	// Sample coordinates can be mistaken for the current field on recovery.
+	schema.Examples = []any{ScreenshotParams{}}
 	return schema
 }
 

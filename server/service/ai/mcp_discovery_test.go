@@ -59,6 +59,9 @@ func TestMCPDiscovery(t *testing.T) {
 			t.Errorf("%s lacks observation recovery advice", tool.Name)
 		}
 		for _, example := range schema.Examples {
+			if tool.Name == "screenshot" && string(example) != "{}" {
+				t.Fatal("recovery example assumes a known crop")
+			}
 			result := f.call(t, tool.Name, string(example), false)
 			if tool.Name != "screenshot" && !observationResult(t, result).OK {
 				t.Errorf("%s example returned no observation", tool.Name)
@@ -93,5 +96,92 @@ func TestMCPRecoverTypingObservationTimeout(t *testing.T) {
 	f.call(t, "screenshot", `{}`, false)
 	if len(f.output.writes) != writes || len(f.requests) != 1 {
 		t.Fatalf("recovery changed HID reports (%d to %d) or capture count (%d)", writes, len(f.output.writes), len(f.requests))
+	}
+}
+
+// A tools/list-only client saves its own ID. No schema should provide a
+// fixed one that could be copied across requests or users.
+func TestTypingDiscoveryAcrossSessions(t *testing.T) {
+	f := newObservationTest(t, nil)
+	for _, term := range []string{"operationId", "type_text_status", "cancel_type_text", "interrupted", "screenshot"} {
+		if !strings.Contains(f.client.InitializeResult().Instructions, term) {
+			t.Errorf("initialize lacks %s", term)
+		}
+	}
+	list, err := f.client.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	var input TypeTextParams
+	for _, tool := range list.Tools {
+		switch tool.Name {
+		case "type_text":
+			if !strings.Contains(tool.Description, "type_text_status") || !strings.Contains(tool.Description, "observe") {
+				t.Fatal("missing retry or verification guidance")
+			}
+		case "type_text_status", "cancel_type_text":
+			output, err := json.Marshal(tool.OutputSchema)
+			if err != nil || strings.Contains(string(output), "observation") || !strings.Contains(tool.Description, "screenshot") {
+				t.Fatalf("bad recovery contract for %s", tool.Name)
+			}
+			if tool.Annotations == nil || (tool.Name == "type_text_status" && !tool.Annotations.ReadOnlyHint) ||
+				(tool.Name == "cancel_type_text" && (!tool.Annotations.IdempotentHint || tool.Annotations.ReadOnlyHint)) {
+				t.Fatalf("incorrect tool hints for %s", tool.Name)
+			}
+		default:
+			continue
+		}
+		b, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var schema struct {
+			Examples   []json.RawMessage
+			Properties map[string]struct{ Pattern string }
+		}
+		if json.Unmarshal(b, &schema) != nil || schema.Properties["operationId"].Pattern != typingIDPattern {
+			t.Fatalf("missing ID constraint for %s", tool.Name)
+		}
+		for _, example := range schema.Examples {
+			if strings.Contains(string(example), "operationId") {
+				t.Fatalf("copyable ID in %s", tool.Name)
+			}
+		}
+		if tool.Name == "type_text" && (len(schema.Examples) == 0 || json.Unmarshal(schema.Examples[0], &input) != nil) {
+			t.Fatal("missing example")
+		}
+		seen++
+	}
+	if seen != 3 {
+		t.Fatal("missing typing tools")
+	}
+	if input.Text != "" {
+		t.Fatal("the typing example should send no keys when copied verbatim")
+	}
+	input.Text = "Hello"
+	input.OperationID = "test-1234"
+	body, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := typingCall(t, f.client, "type_text", string(body), false)
+	if s.OperationID == "" || s.Status != "completed" || s.Observation == nil || !s.Observation.OK {
+		t.Fatalf("example failed: %+v", s)
+	}
+	s.Observation = nil
+	fresh := testControlClient(t, f.remote)
+	const id = `{"operationId":"test-1234"}`
+	for _, name := range []string{"type_text_status", "cancel_type_text", "type_text"} {
+		args := id
+		if name == "type_text" {
+			args = string(body)
+		}
+		if got := typingCall(t, fresh, name, args, false); got != s {
+			t.Fatalf("%s changed progress: %+v", name, got)
+		}
+	}
+	if len(f.requests) != 1 || len(f.output.writes) != 2*s.Typed {
+		t.Fatal("recovery repeated input or captured a second frame")
 	}
 }

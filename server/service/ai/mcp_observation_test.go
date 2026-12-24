@@ -20,6 +20,7 @@ import (
 // device boundaries (HID, video and saved configuration) are test doubles.
 type observationTest struct {
 	client          *mcp.ClientSession
+	remote          *Remote
 	layoutPath      string
 	output          *remoteRouteOutput
 	requests        []SnapshotRequest
@@ -37,6 +38,7 @@ func newObservationTest(t *testing.T, portal *proto.PortalConfig) *observationTe
 	loadPortalConfig = func() (*proto.PortalConfig, bool, error) { return portal, portal != nil, nil }
 	f := &observationTest{output: &remoteRouteOutput{}}
 	remote := newTestRemote(f.output)
+	f.remote = remote
 	f.layoutPath = filepath.Join(t.TempDir(), "layout")
 	remote.keyboardLayoutPath = f.layoutPath
 	captureSnapshot = func(ctx context.Context, req SnapshotRequest) (SnapshotHeader, []byte, error) {

@@ -184,3 +184,21 @@ func TestNativeKeyTables(t *testing.T) {
 		}
 	}
 }
+
+func TestStrokeEnds(t *testing.T) {
+	for _, tc := range []struct {
+		id, text string
+		ends     []int
+	}{
+		{"en-US", "A…\r\nB", []int{1, 4, 5, 5, 6}},
+		{"fr-CA", "é", []int{1}},
+		{"zh-CN", "汉X\t", []int{8, 16, 17}},
+	} {
+		layout, _ := Lookup(tc.id)
+		layout.CompatiblePunctuation = true
+		plan, err := layout.Plan(tc.text)
+		if err != nil || !reflect.DeepEqual(plan.StrokeEnds, tc.ends) {
+			t.Fatalf("%s ends %v: %v", tc.id, plan.StrokeEnds, err)
+		}
+	}
+}
