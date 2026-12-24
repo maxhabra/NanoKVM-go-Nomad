@@ -12,6 +12,13 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// Version the MCP tool surface independently of firmware and the MCP protocol.
+const mcpServerVersion = "v1.1.0"
+
+const mcpInstructions = `Control the remote computer via USB keyboard and mouse. Use screenshot for a live HDMI view when the target or focus is uncertain. Memory Fabric tools, when listed, read stored history and OCR that may be stale.
+Reuse a verified view and group predictable input while focus is stable. Skip observation for predictable intermediate actions. For navigation, dialogs or important edits, add observe to press_keys, click_mouse or type_text. Inspect the returned JPEG directly. Crop known regions. Use click_mouse in capture mode for pixels in that image.
+Success confirms dispatch only. Correct rejected arguments before resubmitting. After uncertain input, a failed observation or a screen still in transition, use screenshot before considering a retry. Typing may continue after a client timeout. Never replay input just to get an image.`
+
 const (
 	defaultTypeDelayMS  = 30
 	defaultHoldMS       = 50
@@ -20,8 +27,8 @@ const (
 )
 
 type TypeTextParams struct {
-	Text    string             `json:"text" jsonschema:"text to type on the remote host"`
-	DelayMS int                `json:"delayMs,omitempty" jsonschema:"delay between HID reports in milliseconds"`
+	Text    string             `json:"text" jsonschema:"Up to 1024 Unicode code points. Newline sends Enter and tab sends Tab."`
+	DelayMS int                `json:"delayMs,omitempty" jsonschema:"Milliseconds between USB keyboard reports. Omitted or nonpositive uses 30, capped at 1000. Use observe.delayMs for capture timing."`
 	Observe *ObservationParams `json:"observe,omitempty"`
 }
 
@@ -39,22 +46,22 @@ type TypeTextResult struct {
 }
 
 type PressKeysParams struct {
-	Keys    []string           `json:"keys" jsonschema:"KeyboardEvent.code key names"`
-	HoldMS  int                `json:"holdMs,omitempty" jsonschema:"hold time in milliseconds"`
+	Keys    []string           `json:"keys" jsonschema:"One simultaneous chord of KeyboardEvent.code names, e.g. [\"ControlLeft\",\"KeyN\"]. Up to six non-modifiers."`
+	HoldMS  int                `json:"holdMs,omitempty" jsonschema:"Milliseconds to hold the chord. Omitted or nonpositive uses 50, capped at 1000."`
 	Observe *ObservationParams `json:"observe,omitempty"`
 }
 
 type MoveMouseParams struct {
-	Mode            string  `json:"mode" jsonschema:"absolute or relative"`
-	X               float64 `json:"x,omitempty" jsonschema:"absolute normalized x inside the screenshot content area, 0.0 to 1.0 of the image width (never pixels)"`
-	Y               float64 `json:"y,omitempty" jsonschema:"absolute normalized y inside the screenshot content area, 0.0 to 1.0 of the image height (never pixels)"`
-	DeltaX          int     `json:"deltaX,omitempty" jsonschema:"relative x movement"`
-	DeltaY          int     `json:"deltaY,omitempty" jsonschema:"relative y movement"`
-	CoordinateSpace string  `json:"coordinateSpace,omitempty" jsonschema:"content (default, relative to the screenshot content area) or source (whole captured frame)"`
+	Mode            string  `json:"mode" jsonschema:"absolute uses x and y, relative uses deltaX and deltaY. Choose a mode supported by the USB mouse."`
+	X               float64 `json:"x,omitempty" jsonschema:"Absolute only. Fraction of full width from the left, 0..1 (never pixels)."`
+	Y               float64 `json:"y,omitempty" jsonschema:"Absolute only. Fraction of full height from the top, 0..1 (never pixels)."`
+	DeltaX          int     `json:"deltaX,omitempty" jsonschema:"Relative only. Signed USB motion, positive moves right. Host acceleration may apply."`
+	DeltaY          int     `json:"deltaY,omitempty" jsonschema:"Relative only. Signed USB motion, positive moves down. Host acceleration may apply."`
+	CoordinateSpace string  `json:"coordinateSpace,omitempty" jsonschema:"Absolute only. Use content (default, full content area) or source (whole captured frame)."`
 }
 
 type ClickMouseParams struct {
-	CaptureID       string             `json:"captureId,omitempty" jsonschema:"Capture mode only. ID returned to this MCP session within 120 seconds."`
+	CaptureID       string             `json:"captureId,omitempty" jsonschema:"Capture only. Copy captureId from screenshot or observation in this MCP session within 120 seconds. Refresh if the target moved."`
 	PixelX          *int               `json:"pixelX,omitempty" jsonschema:"Zero-based column in the original returned JPEG, before client resizing."`
 	PixelY          *int               `json:"pixelY,omitempty" jsonschema:"Zero-based row in the original returned JPEG, before client resizing."`
 	Button          string             `json:"button" jsonschema:"left or right. Pointer clicks also support middle, back and forward"`
@@ -67,7 +74,9 @@ type ClickMouseParams struct {
 }
 
 func clickMouseTool() *mcp.Tool {
-	schema := actionSchema[ClickMouseParams]()
+	schema := actionSchema(ClickMouseParams{
+		Button: "left", Mode: "absolute", X: new(0.6), Y: new(0.4), Observe: &ObservationParams{},
+	})
 	// Pointers distinguish zero from omission in Go. Keep null invalid on the
 	// wire so {"x":null} cannot turn into a click at the current pointer.
 	for _, axis := range []string{"x", "y"} {
@@ -84,23 +93,26 @@ func clickMouseTool() *mcp.Tool {
 	schema.Properties["mode"].Pattern = `\S`
 	schema.Properties["coordinateSpace"].Pattern = `\S`
 	return &mcp.Tool{
-		Name:        "click_mouse",
-		Description: "Click a returned JPEG pixel using mode=capture with captureId, pixelX and pixelY. Omit all coordinates and captureId to click the current pointer. On absolute-only USB layouts, first position it with move_mouse in absolute mode. To click a point directly, set mode=absolute and supply both x and y normalized to 0..1 in the full screenshot content area. On iPhone, right-click once before the first click.",
+		Name: "click_mouse",
+		Description: "Click a pixel in a screenshot or observation using mode=capture, captureId and original JPEG pixelX/pixelY, even for crops. " +
+			"Or use mode=absolute with both x and y normalized to 0..1 across the full content area. Both require an absolute mouse. " +
+			"For the current pointer omit coordinates and captureId. On absolute-only USB, position it first with absolute move_mouse. On iPhone, right-click once first. " +
+			"Include observe to verify a UI change. Omit it for predictable intermediate clicks.",
 		InputSchema: schema,
 	}
 }
 
 type ScrollMouseParams struct {
-	DeltaY int `json:"deltaY" jsonschema:"Signed vertical wheel steps. Zero sends no input."`
+	DeltaY int `json:"deltaY" jsonschema:"Signed wheel steps, e.g. -3. Direction depends on the host. Zero sends no input."`
 }
 
 type ScreenshotParams struct {
 	Quality   int  `json:"quality,omitempty"`
 	TimeoutMS *int `json:"timeoutMs,omitempty"`
-	X         int  `json:"x,omitempty" jsonschema:"crop origin x inside the content area; needs w and h"`
-	Y         int  `json:"y,omitempty" jsonschema:"crop origin y inside the content area; needs w and h"`
-	W         int  `json:"w,omitempty" jsonschema:"crop width inside the content area; 0 keeps the whole content area; a crop does not change mouse coordinates"`
-	H         int  `json:"h,omitempty" jsonschema:"crop height inside the content area; 0 keeps the whole content area; a crop does not change mouse coordinates"`
+	X         int  `json:"x,omitempty" jsonschema:"Crop offset in pixels from the left of the full content area (default 0)."`
+	Y         int  `json:"y,omitempty" jsonschema:"Crop offset in pixels from the top of the full content area (default 0)."`
+	W         int  `json:"w,omitempty" jsonschema:"Crop width in pixels. Supply positive w and h together or omit all crop fields."`
+	H         int  `json:"h,omitempty" jsonschema:"Crop height in pixels. Supply positive w and h together or omit all crop fields."`
 }
 
 // ScreenshotContentRect is a rectangle of the captured source frame in source
@@ -169,29 +181,70 @@ type MediaSessionTokenParams struct {
 
 var captureSnapshot = CaptureSnapshotContext
 
-func NewMCPHandler() http.Handler {
-	remote := NewRemote()
-	limiter := newToolRateLimiter(20 * time.Millisecond)
-	server := mcp.NewServer(&mcp.Implementation{Name: "nanokvm-remote-control", Version: "v1.0.0"}, &mcp.ServerOptions{
+func newMCPServer() *mcp.Server {
+	return mcp.NewServer(&mcp.Implementation{Name: "nanokvm-remote-control", Version: mcpServerVersion}, &mcp.ServerOptions{
+		Instructions: mcpInstructions,
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{ListChanged: true}},
 	})
-	controlNames := registerTools(server, remote, limiter)
+}
+
+func NewMCPHandler() http.Handler {
+	server := newMCPServer()
+	controlNames := registerTools(server, NewRemote(), newToolRateLimiter(20*time.Millisecond))
 	handler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server { return server }, nil)
 	return newMCPController(server, handler, newMemfabBridge(memfabToolSocketPath), getMemoryFabricEnabled, controlNames)
 }
 
 func registerTools(server *mcp.Server, remote *Remote, limiter *toolRateLimiter) map[string]struct{} {
 	names := make(map[string]struct{})
-	registerControlTool(names, server, &mcp.Tool{Name: "type_text", InputSchema: actionSchema[TypeTextParams](), Description: "Type text using the selected target keyboard layout. If compatible punctuation is enabled, unavailable punctuation may be replaced (replacedCount). Other unsupported characters fail before typing."}, typeTextHandler(remote, limiter))
-	registerControlTool(names, server, &mcp.Tool{Name: "press_keys", InputSchema: actionSchema[PressKeysParams](), Description: "Press one keyboard shortcut on the remote host"}, pressKeysHandler(remote, limiter))
-	registerControlTool(names, server, &mcp.Tool{Name: "move_mouse", Description: "Move the remote mouse pointer. Absolute x/y are normalized coordinates (0.0-1.0, never pixels) inside the screenshot content area, which is the de-letterboxed frame the screenshot tool returns."}, moveMouseHandler(remote, limiter))
+	registerControlTool(names, server, &mcp.Tool{
+		Name: "type_text",
+		Description: "Type a block of text into the focused field using the configured target keyboard layout. Match the host layout and keep Caps Lock off. " +
+			"Compatible punctuation may substitute characters (check replacedCount). Other unsupported characters fail before typing. " +
+			"Use observe to verify the field. Omit it for predictable intermediate text. The typed count confirms dispatch only. Inspect with screenshot before retrying uncertain input.",
+		InputSchema: actionSchema(TypeTextParams{Text: "Hello", Observe: &ObservationParams{
+			ScreenshotParams: ScreenshotParams{X: 100, Y: 200, W: 480, H: 80, Quality: 90},
+		}}),
+	}, typeTextHandler(remote, limiter))
+	registerControlTool(names, server, &mcp.Tool{
+		Name: "press_keys",
+		Description: "Press and release one key or shortcut. Include observe to inspect a menu, dialog or new application in the same call. " +
+			"Omit it for predictable intermediate shortcuts. Use type_text for strings.",
+		InputSchema: actionSchema(PressKeysParams{Keys: []string{"ControlLeft", "KeyN"}, Observe: &ObservationParams{DelayMS: new(350)}}),
+	}, pressKeysHandler(remote, limiter))
+	registerControlTool(names, server, &mcp.Tool{
+		Name: "move_mouse",
+		Description: "Position the pointer for hover or scrolling. Absolute x/y use the full content area by default, even after a crop. " +
+			"For a direct click use click_mouse without a separate move.",
+	}, moveMouseHandler(remote, limiter))
 	registerControlTool(names, server, clickMouseTool(), clickMouseHandler(remote, limiter))
-	registerControlTool(names, server, &mcp.Tool{Name: "scroll_mouse", Description: "Scroll at the current pointer. On an absolute-only mouse, first position it with move_mouse in absolute mode. Reposition if it moved."}, scrollMouseHandler(remote, limiter))
-	registerControlTool(names, server, &mcp.Tool{Name: "screenshot", InputSchema: screenshotSchema(), Description: "Capture a fresh JPEG. Crop x/y/w/h refer to content pixels. Use mode=capture and the returned captureId to click an image pixel within 120 seconds."}, remote.screenshotHandler(limiter))
-	registerControlTool(names, server, &mcp.Tool{Name: "media_session_help", Description: "Return the complete machine-readable NanoKVM WebRTC media protocol: control/data-plane boundary, signaling, track directions, exact Opus framing, lifecycle, pacing, interruption, recovery, and client examples. Call this before implementing a real-time media client."}, mediaSessionHelpHandler(limiter))
-	registerControlTool(names, server, &mcp.Tool{Name: "media_session_create", Description: "Create a short-lived capability-scoped WebRTC authorization. The returned token is only for the signaling URL; real-time audio is carried by WebRTC RTP tracks, never by MCP."}, mediaSessionCreateHandler(limiter))
-	registerControlTool(names, server, &mcp.Tool{Name: "media_session_status", Description: "Inspect an active media session without revealing its token. This cannot recover a lost token."}, mediaSessionStatusHandler(limiter))
-	registerControlTool(names, server, &mcp.Tool{Name: "media_session_close", Description: "Revoke future signaling access. The client must also close its WebSocket, PeerConnection, senders, receivers, and local media queues."}, mediaSessionCloseHandler(limiter))
+	registerControlTool(names, server, &mcp.Tool{
+		Name:        "scroll_mouse",
+		Description: "Scroll vertically at the current pointer. On absolute-only USB, position it first with absolute move_mouse and reposition if it moves. Check the viewport with screenshot before targeting new content.",
+	}, scrollMouseHandler(remote, limiter))
+	registerControlTool(names, server, &mcp.Tool{
+		Name: "screenshot",
+		Description: "Capture a fresh HDMI JPEG for initial inspection, uncertain focus or recovery after a failed or transitional observation. " +
+			"Use {} for the full view or x/y/w/h in content pixels for a crop. For feedback on click_mouse, press_keys or type_text prefer their observe option. " +
+			"Use captureId with click_mouse mode=capture in this session within 120 seconds.",
+		InputSchema: screenshotSchema(),
+	}, remote.screenshotHandler(limiter))
+	registerControlTool(names, server, &mcp.Tool{
+		Name:        "media_session_help",
+		Description: "Read the WebRTC contract before implementing live media. Includes signaling, track directions, Opus framing, pacing, interruption, recovery and examples. For a still image use screenshot.",
+	}, mediaSessionHelpHandler(limiter))
+	registerControlTool(names, server, &mcp.Tool{
+		Name:        "media_session_create",
+		Description: "Authorize a WebRTC client for at least one requested capability. See media_session_help first. Keep the signaling URL and token private. WebRTC carries the media.",
+	}, mediaSessionCreateHandler(limiter))
+	registerControlTool(names, server, &mcp.Tool{
+		Name:        "media_session_status",
+		Description: "Check capabilities and expiration with the token from media_session_create. Cannot recover a lost token or confirm media delivery.",
+	}, mediaSessionStatusHandler(limiter))
+	registerControlTool(names, server, &mcp.Tool{
+		Name:        "media_session_close",
+		Description: "Revoke the token for future signaling. Also close the client's WebSocket, PeerConnection, senders, receivers and local media queues.",
+	}, mediaSessionCloseHandler(limiter))
 	return names
 }
 

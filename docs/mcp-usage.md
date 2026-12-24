@@ -95,8 +95,30 @@ If the client lets you configure custom headers, add:
 }
 ```
 
-This first version exposes an HTTP MCP endpoint only. It does not provide a
-stdio MCP server.
+Nomad supports Streamable HTTP only. Clients that require stdio need a bridge.
+
+## Tool discovery and client refresh
+
+Nomad sends operating guidance with `initialize`. Each tool also carries its
+own description and parameter hints in `tools/list`, so clients can discover
+the workflow without a custom skill. The MCP server version tracks these tools
+independently of the device firmware and negotiated MCP protocol.
+
+After upgrading, disconnect and reconnect the MCP client. Restart any bridge
+that caches tool definitions, refresh the tool list and start a new chat if
+the old descriptions persist. Check the [handshake](#curl-smoke-test) for
+`serverInfo.name` of `nanokvm-remote-control`, version `v1.1.0` for this revision,
+and `instructions`. Look for `observe` in the descriptions and input schemas of
+all three input actions below. Use a new capture after reconnecting.
+
+| Task | First choice |
+| --- | --- |
+| Identify the current window, target or focus | Call `screenshot` with `{}` unless you already have a verified view. |
+| Enter text in a known field | Send a block with `type_text`. Omit captures during predictable intermediate input. |
+| Check the result of a click, shortcut or edit | Include `observe` on `click_mouse`, `press_keys` or `type_text`. Inspect that JPEG directly. Crop a known region. |
+| Click a control visible in a crop | Pass its original JPEG pixels and `captureId` to `click_mouse` in capture mode. |
+| Recover from a missing image or a transition | Let the UI respond, then use `screenshot` before considering another input attempt. |
+| Find past activity or text | When Memory Fabric is available, use `recent_activity` or `search_captures`. |
 
 ## Switches and Tool Availability
 
@@ -108,9 +130,8 @@ stdio MCP server.
 | On | On and ready | Authenticated control/media plus memory/OCR tools |
 | On | On but unavailable | Control/media tools remain available; memory/OCR tools are omitted or fail closed |
 
-Memory Fabric never creates a second remote endpoint. Its eight existing read-only tools
-join the same authenticated `tools/list` response without changing their names, input
-schemas, or result shape:
+Memory Fabric adds eight read-only tools to the same authenticated endpoint.
+These tools read stored records. Even `current_context` can be stale.
 
 | Memory/OCR tool | Purpose |
 | --- | --- |
@@ -118,10 +139,16 @@ schemas, or result shape:
 | `read_memory` | Read a selected memory file |
 | `search` | Search stored memories |
 | `recent_activity` | Return recent memory activity |
-| `read_recent_capture` | Read a recent OCR-backed capture |
+| `read_recent_capture` | Read the latest matching stored OCR observation |
 | `search_captures` | Search OCR-backed captures |
-| `current_context` | Return current OCR-backed screen context |
+| `current_context` | Summarize recent OCR observations and timeline history |
 | `get_schema` | Return the memory schema |
+
+For example, call `search_captures` with
+`{"query":"build failed","limit":3}`. Use `since`, `until` or `appName` to narrow
+the search. Pass a result's `captured_at` to `read_recent_capture` as `at`.
+That tool accepts `app_name` and `title` and can include OCR blocks. Use a
+live screenshot to check focus or get a clickable capture ID.
 
 Use `tools/list` as the authoritative schema source for the connected version. Successful
 memory/OCR calls keep their existing JSON text content and structured-result contract.
@@ -153,7 +180,8 @@ known point and inspect the new screen in one `click_mouse` call.
 {"button":"left","mode":"absolute","x":0.6,"y":0.4,"observe":{}}
 ```
 
-For a dialog, allow time for it to appear after `press_keys`.
+If the default 150 ms catches a menu or dialog mid-animation, try 300–500 ms
+after `press_keys`.
 
 ```json
 {"keys":["ControlLeft","KeyO"],"observe":{"delayMs":350,"timeoutMs":2000}}
@@ -175,7 +203,7 @@ speed. The inner one applies once after the final key release.
 | --- | ---: | --- |
 | `delayMs` | 150 | Wait after input, in milliseconds. Use `0` for immediate capture. |
 | `timeoutMs` | 2000 | Total observation time, 1–30000 ms. Must exceed the delay. Includes the delay, size probe and any capture retry. |
-| `quality` | 85 | JPEG quality, 1–100. |
+| `quality` | 85 | JPEG quality, 1–100. Try 75 for navigation or 90 for small text. |
 | `x`, `y` | 0 | Nonnegative pixel offsets from the content area's top left. Use capture mode to click inside the returned JPEG. |
 | `w`, `h` | 0 | Supply both positive dimensions for a crop. Leave all four coordinates at zero for the full view. |
 
@@ -238,6 +266,9 @@ the relevant fields of a shortcut result might look like this.
 
 **Do not repeat the action to recover a missing image.** Inspect with
 `screenshot` first. If the entire connection timed out, dispatch is uncertain.
+Typing may still be in progress. Wait for it to finish and check what is already
+in the field before sending missing text. If the server explicitly reports
+that no input was sent, correct the arguments or baseline capture problem first.
 
 ### `type_text`
 
@@ -283,7 +314,7 @@ Fields:
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `text` | string | yes | Up to 1,024 Unicode code points. An unsupported character returns an error before any keys are sent. |
-| `delayMs` | integer | no | Delay between HID reports. Defaults to `30`. Clamped to `0..1000`. |
+| `delayMs` | integer | no | Milliseconds between HID reports. Omitted or nonpositive values select `30`. Maximum `1000`. |
 | `observe` | object | no | [Inspect the screen after typing](#visual-feedback-after-input). |
 
 Result:
@@ -317,7 +348,7 @@ Fields:
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `keys` | string array | yes | KeyboardEvent.code-style key names. |
-| `holdMs` | integer | no | Hold time in milliseconds. Defaults to `50`. Clamped to `0..1000`. |
+| `holdMs` | integer | no | Hold time in milliseconds. Omitted or nonpositive values select `50`. Maximum `1000`. |
 | `observe` | object | no | [Inspect the screen after key release](#visual-feedback-after-input). |
 
 Result:
@@ -547,8 +578,8 @@ Fields:
 | `timeoutMs` | integer | no | Total capture timeout, 1–30000 ms. Default 2000 ms. |
 | `x` | integer | no | Crop origin X inside the content area. Needs `w` and `h`. |
 | `y` | integer | no | Crop origin Y inside the content area. Needs `w` and `h`. |
-| `w` | integer | no | Crop width inside the content area. `0` keeps the whole content area. A crop does not change the mouse coordinate space. |
-| `h` | integer | no | Crop height inside the content area. `0` keeps the whole content area. A crop does not change the mouse coordinate space. |
+| `w` | integer | no | Crop width in content pixels. Supply positive `w` and `h` together. |
+| `h` | integer | no | Crop height in content pixels. Omit all four crop fields for a full view. |
 
 Result metadata:
 
@@ -651,10 +682,10 @@ For transcription or conversation, the agent receives speaker audio through
 its WebRTC media session and handles segmentation, ASR, response generation,
 and TTS `micSend` playback. Configure any ASR service in the agent runtime.
 
-The audio-only signaling endpoint is a WebSocket. Send JSON messages in this
-form:
+The audio-only signaling endpoint is a WebSocket. Send each line below as a
+separate JSON message.
 
-```json
+```jsonl
 {"event":"offer","data":"<JSON-encoded RTCSessionDescription>"}
 {"event":"candidate","data":"<JSON-encoded RTCIceCandidateInit>"}
 ```
@@ -690,7 +721,7 @@ Expected:
 
 - HTTP status `200`.
 - Response header `mcp-session-id`.
-- SSE body containing `nanokvm-remote-control`.
+- SSE body with [server information and operating instructions](#tool-discovery-and-client-refresh).
 
 Send the initialized notification:
 
@@ -722,10 +753,14 @@ curl -k -sS -D "$OUT/tools-list.headers" -o "$OUT/tools-list.sse" -X POST \
 grep -Eo '"name":"[^"]+"' "$OUT/tools-list.sse"
 ```
 
-Expected tool names:
+Expected built-in tools, plus the eight [memory tools](#switches-and-tool-availability) when available.
 
 ```text
 click_mouse
+media_session_close
+media_session_create
+media_session_help
+media_session_status
 move_mouse
 press_keys
 screenshot
@@ -754,7 +789,8 @@ Expected:
 - `mimeType` is `image/jpeg`.
 - Metadata includes `ok:true`, `width`, `height`, and `size`.
 
-Close the MCP session when finished:
+If you plan to run the [control examples](#control-tool-examples), keep the
+session open until you finish. Then close the session.
 
 ```bash
 curl -k -i -X DELETE \
@@ -838,6 +874,20 @@ curl -k -i -X POST \
 
 Use a short delay between rapid tool calls. The server has a small per-tool
 rate limit to protect the HID and screenshot paths.
+
+## Compare tool selection after an upgrade
+
+Use a scratch desktop with a keyboard layout that supports accents on both
+sides. For each build, use the same client, model, starting screen and Memory
+Fabric setting. Start a fresh session without personal skills or tool hints.
+
+> Open a blank editor, type “Montréal, Québec” and verify the text.
+
+Record each tool, its arguments and the number of calls. Count a separate
+screenshot as redundant only if the client already had a clear, current view.
+Check the final text for accents and duplicates. Repeat with a test harness
+that times out the capture after typing. Expect a fresh screenshot before
+any further input. Keep the prompt unchanged for both runs.
 
 ## Troubleshooting
 

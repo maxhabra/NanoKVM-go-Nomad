@@ -17,25 +17,26 @@ const (
 
 type ObservationParams struct {
 	ScreenshotParams
-	DetectChange bool `json:"detectChange,omitempty" jsonschema:"Compare the requested region before input and after the delay. A visible change does not establish success or stability."`
-	DelayMS      *int `json:"delayMs,omitempty" jsonschema:"Wait after input release before requesting a frame. Defaults to 150 ms. Use 0 for immediate capture."`
+	DetectChange bool `json:"detectChange,omitempty" jsonschema:"Compare this region before and after input (default false). A failed baseline prevents input. Check change.error before change.detected. A change proves neither success nor stability."`
+	DelayMS      *int `json:"delayMs,omitempty" jsonschema:"Wait once after input release (default 150 ms, 0 for immediate capture). Try 300–500 ms if menus or dialogs are still opening."`
 }
 
 // The SDK validates this schema before calling any input handler. Pointers
 // distinguish omitted fields from explicit zero, but null is never a request.
-func actionSchema[T any]() *jsonschema.Schema {
+func actionSchema[T any](example T) *jsonschema.Schema {
 	schema, err := jsonschema.For[T](nil)
 	if err != nil {
 		panic(err)
 	}
+	schema.Examples = []any{example}
 	observe := schema.Properties["observe"]
 	observe.Type, observe.Types = "object", nil
-	observe.Description = "Optional fresh JPEG after input. Use {} for the full content area or x/y/w/h in content pixels for a crop. If observation.ok is false, inspect with screenshot before retrying input."
+	observe.Description = "Success confirms dispatch only. Use {} for a fresh full JPEG or x/y/w/h in content pixels to verify a known region. If observation.ok is false or the UI is still changing, inspect with screenshot before retrying input."
 	configureScreenshotSchema(observe)
 	delay := observe.Properties["delayMs"]
 	delay.Type, delay.Types = "integer", nil
 	delay.Minimum, delay.Maximum = new(0.0), new(float64(snapshotTimeoutMaxMS-1))
-	observe.Properties["timeoutMs"].Description = "Observation budget including delay, default 2000 ms. Must exceed delayMs. A requested pre-input baseline has a separate budget of the same length."
+	observe.Properties["timeoutMs"].Description = "Total after input (default 2000 ms) includes observe.delayMs and capture processing. Must exceed observe.delayMs. detectChange gets a separate equal budget for its baseline."
 	return schema
 }
 
@@ -45,6 +46,7 @@ func screenshotSchema() *jsonschema.Schema {
 		panic(err)
 	}
 	configureScreenshotSchema(schema)
+	schema.Examples = []any{ScreenshotParams{}, ScreenshotParams{X: 100, Y: 200, W: 480, H: 80, Quality: 90}}
 	return schema
 }
 
@@ -60,8 +62,8 @@ func configureScreenshotSchema(observe *jsonschema.Schema) {
 	for _, field := range []string{"x", "y", "w", "h"} {
 		integer(field, 0, math.MaxInt32)
 	}
-	observe.Properties["quality"].Description = "JPEG quality, default 85."
-	observe.Properties["timeoutMs"].Description = "Capture budget including any size probe, default 2000 ms."
+	observe.Properties["quality"].Description = "JPEG quality (default 85). Try 75 for navigation or 90 for small text."
+	observe.Properties["timeoutMs"].Description = "Total capture time including size probes and retries (default 2000 ms)."
 }
 
 func (o *ObservationParams) delayMS() int {

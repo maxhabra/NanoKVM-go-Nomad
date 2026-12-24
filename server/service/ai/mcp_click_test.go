@@ -14,7 +14,7 @@ import (
 
 func testControlClient(t *testing.T, remote *Remote) *mcp.ClientSession {
 	t.Helper()
-	server := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	server := newMCPServer()
 	names := registerTools(server, remote, nil)
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
 	controller := newMCPController(server, handler, nil, func() (bool, error) { return false, nil }, names)

@@ -22,6 +22,7 @@ This repository contains the source and offline builds for the **Go+ running fir
 - **Menu bar.** Click an icon for its everyday action and hover for secondary controls. Active icons show what is running. Screen brings view-only mode, cropping and EDID selection together.
 - **Activate on Connect.** Set up each browser to start audio playback, microphone sharing, webcam sharing or Mouse Jiggler independently when it connects.
 - **[Mouse Jiggler](#mouse-jiggler).** The idle interval increased from 30–60 to **60–90 seconds**. The Go+ now uses short nudges even when all viewers disconnect. You can set, pause and resume the timer from the menu bar.
+- **[MCP client guidance](docs/mcp-usage.md#tool-discovery-and-client-refresh).** Nomad tells connected AI clients when to reuse a view, request a crop with an action and recover from a missing image without repeating input. Reconnect after upgrading to refresh the tool descriptions and examples.
 - **MCP mouse control.** [Clicks at the current pointer](docs/mcp-usage.md#click_mouse) and [scrolling](docs/mcp-usage.md#scroll_mouse) use the active USB mouse. With a single absolute mouse, position the pointer once with `move_mouse`. MCP can reuse that point as long as the pointer stays there.
 - **Display profiles.** Each of Sipeed’s five display modes now advertises a distinct monitor identity. The selected EDID supplies the name and timing together.
 - **USB device names.** Advanced settings let you name the webcam and USB configuration. The composite device, audio, storage and camera have updated defaults.
@@ -161,6 +162,22 @@ To check just one field, set `x`, `y`, `w` and `h` inside `observe` in pixels re
 To click a pixel in a screenshot or observation, use [`click_mouse` in capture mode](docs/mcp-usage.md#click_mouse) with its `captureId`, `pixelX` and `pixelY`. Use the original JPEG pixels in the same MCP session within 120 seconds. Both tools align crops identically. Set `observe.detectChange` to compare the region before and after input. A visible change alone cannot confirm completion.
 
 **Check input and capture separately.** A successful input result confirms that Nomad sent the input. If `structuredContent.observation.ok` is false or the image shows a transition, use `screenshot` to check the screen before repeating the action. [Crop examples, timing options and capture metadata](docs/mcp-usage.md#visual-feedback-after-input)
+
+##### MCP performance at 4K
+
+When you know where to look, request a crop with the action. In a Go+ test, this cut verification from **two calls to one** and took **35% less time** than requesting the same crop separately. The combined call was faster in all 12 rounds.
+
+| How the client checked the result | MCP calls | Median time | Median JPEG size |
+| --- | ---: | ---: | ---: |
+| Action, then full screenshot | 2 | 912 ms | 567,802 bytes |
+| Action, then cropped screenshot | 2 | 802 ms | 3,540 bytes |
+| Action with cropped `observe` | 1 | 519 ms | 3,540 bytes |
+
+Compared with a separate full screenshot, the combined call took **43% less time**. The 480 × 70 crop reduced image data by **99.4%**. Larger crops save less.
+
+The test used MCP server v1.1.0, a 3840 × 2160 display, Memory Fabric enabled, JPEG quality 85 and a 150 ms delay. Each method ran 12 times in rotating order. Empty `type_text` requests isolated capture and communication time without sending keystrokes. These measurements exclude model processing.
+
+The [v1.1.0 guidance](docs/mcp-usage.md#tool-discovery-and-client-refresh) helps clients find this existing option. All three action descriptions now mention `observe`, and the server provides five examples. The timings compare workflows on the same version. They do not measure how often an AI chooses each one.
 
 ### USB devices and pointer modes
 
