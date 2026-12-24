@@ -139,7 +139,15 @@ func observeAfterInput(ctx context.Context, limiter *toolRateLimiter, o *Observa
 	var output ScreenshotResult
 	var jpeg []byte
 	if ctx.Err() == nil {
-		if err := checkRate(limiter, "screenshot"); err != nil {
+		// The baseline may have just taken the screenshot slot. Wait for
+		// the paired frame within this observation's original time budget.
+		var err error
+		if baseline != nil && limiter != nil {
+			err = limiter.wait(ctx, "screenshot")
+		} else {
+			err = checkRate(limiter, "screenshot")
+		}
+		if err != nil {
 			output.Message = err.Error()
 		} else {
 			input := o.ScreenshotParams

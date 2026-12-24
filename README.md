@@ -32,7 +32,7 @@ This repository contains the source and offline builds for the **Go+ running fir
 ## Bug Fixes
 
 - **MCP clicks.** Normalized clicks require absolute mode and both `x` and `y`. Zero is valid on either axis. A right-click at a point now presses only the right button.
-- **Mouse Jiggler and MCP.** Successful keyboard or mouse input restarts the idle wait. Screenshots and rejected requests leave it unchanged.
+- **Mouse Jiggler and MCP.** Successful keyboard, mouse, stylus or touch input restarts the idle wait. Screenshots and rejected requests leave it unchanged.
 - **Windows device detection.** The five stock EDIDs shared one manufacturer and product ID. Nomad gives each profile its own monitor ID and model name for Windows to read. The webcam also advertises its own USB interface name. Windows can display a separately stored friendly name for that device. [How Windows chooses the display name](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/devpkey-name--device-instance-)
 - **Chrome viewer resizing.** Opening, closing or dragging Chrome’s side panel resizes the remote screen to fit the available width. The viewer previously mistook the width change for page zoom.
 - **Input with multiple viewers.** Switching the USB pointer layout briefly reconnects USB. Other open dashboards now pick up the new layout and resume sending input.
@@ -86,9 +86,9 @@ Use `h`, `m` and `s` in that order, or enter a duration as `HH:mm:ss`. A number 
 - **While off or paused.** A new or reloaded tab defaults to **8 hours** (`08:00:00`). Only the tab that paused the timer remembers the time left until you reload or close it.
 - **While running.** New viewers see the live countdown. **Activate on Connect** leaves an active timer alone. The Go+ keeps counting after you close the browser and preserves the deadline across reboots.
 
-While enabled, the Go+ waits **60 seconds** without keyboard or mouse input, then adds a random **0–30 seconds** before a short nudge. The same **60–90 second** interval applies with or without a viewer.
+While enabled, the Go+ waits **60 seconds** without keyboard or pointer input, then adds a random **0–30 seconds** before a short nudge. The same **60–90 second** interval applies with or without a viewer.
 
-A successful keyboard or mouse report from the web viewer or MCP restarts the idle wait. Taking a screenshot, connecting a viewer or reading status leaves it alone. The run still ends at its original deadline.
+Successful keyboard, mouse, stylus and touch reports from the web viewer or MCP restart the idle wait. Holding a mouse button, pen tip or finger down also prevents nudges. Taking a screenshot, connecting a viewer or reading status leaves the timer alone. The run still ends at its original deadline.
 
 ### Screen, cropping and EDID
 

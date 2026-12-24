@@ -9,7 +9,9 @@ import (
 	"image/color"
 	"image/jpeg"
 	"reflect"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"NanoKVM-Server/proto"
@@ -90,6 +92,44 @@ func TestMCPCaptureClick(t *testing.T) {
 	f.call(t, "click_mouse", valid, true)
 	if len(f.output.writes) != 0 {
 		t.Fatal("geometry mismatch sent HID")
+	}
+}
+
+func TestMCPCaptureClickDoesNotQueueAfterProbe(t *testing.T) {
+	preparePixelTest(t)
+	f := newObservationTest(t, nil)
+	f.call(t, "screenshot", "{}", false)
+	// Another input starts as the source check finishes. The VIN can restart
+	// at the same resolution while we wait for that input to complete.
+	capture := captureSnapshot
+	captureSnapshot = func(ctx context.Context, req SnapshotRequest) (SnapshotHeader, []byte, error) {
+		h, data, err := capture(ctx, req)
+		f.remote.hidMu.Lock()
+		unlock := sync.OnceFunc(f.remote.hidMu.Unlock)
+		timer := time.AfterFunc(2*time.Second, unlock) // Bound a regression that queues the click.
+		t.Cleanup(func() { timer.Stop(); unlock() })
+		return h, data, err
+	}
+	f.call(t, "click_mouse", `{"mode":"capture","button":"left","captureId":"session:7","pixelX":30,"pixelY":60}`, true)
+	if len(f.requests) != 2 || len(f.output.writes) != 0 {
+		t.Fatalf("probes=%d writes=%v", len(f.requests), f.output.writes)
+	}
+}
+
+func TestMCPCaptureClickOddPortal(t *testing.T) {
+	preparePixelTest(t)
+	portal := &proto.PortalConfig{Mode: "auto", AutoArea: &proto.PortalAutoArea{
+		SourceWidth: 1920, SourceHeight: 1080,
+		ContentRect: proto.PortalContentRect{Left: 101, Top: 51, Width: 1001, Height: 801},
+	}}
+	f := newObservationTest(t, portal)
+	f.call(t, "screenshot", "{}", false)
+	f.call(t, "click_mouse", `{"mode":"capture","button":"left","captureId":"session:8","pixelX":999,"pixelY":799}`, false)
+	// The JPEG covers (100,50) through (1099,849). Automatic calibration
+	// maps the original portal, so its last pixel is not the JPEG's last pixel.
+	point := absolutePoint((1099.5-101)/1001, (849.5-51)/801)
+	if !reflect.DeepEqual(f.output.writes, [][]byte{buildPointerReport(&point, 1, 0), buildPointerReport(&point, 0, 0)}) {
+		t.Fatalf("wrong calibrated point: %v", f.output.writes)
 	}
 }
 
@@ -187,6 +227,48 @@ func TestMCPDetectChange(t *testing.T) {
 			change := out.Observation.Change
 			if !out.Observation.OK || change == nil || change.Error != "" || change.Detected != tc.changed || !reflect.DeepEqual(f.writesAtCapture, []int{0, 0, 2, 2}) {
 				t.Fatal(string(data), f.writesAtCapture)
+			}
+		})
+	}
+}
+
+func TestImmediateChangeObservationRateLimit(t *testing.T) {
+	f := newObservationTest(t, nil)
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, image.NewGray(image.Rect(0, 0, 32, 32)), nil); err != nil {
+		t.Fatal(err)
+	}
+	capture := captureSnapshot
+	captureSnapshot = func(ctx context.Context, req SnapshotRequest) (SnapshotHeader, []byte, error) {
+		h, _, err := capture(ctx, req)
+		h.Width, h.Height, h.Size = 32, 32, buf.Len()
+		return h, buf.Bytes(), err
+	}
+	for _, timeout := range []int{2000, 5} {
+		synctest.Test(t, func(t *testing.T) {
+			f.requests, f.output.writes = nil, nil
+			limiter := newToolRateLimiter(20 * time.Millisecond)
+			start := time.Now()
+			_, out, err := typeTextHandler(f.remote, limiter)(t.Context(), nil, TypeTextParams{
+				Text: "a", DelayMS: 1, Observe: &ObservationParams{
+					ScreenshotParams: ScreenshotParams{TimeoutMS: &timeout},
+					DetectChange:     true, DelayMS: new(0),
+				},
+			})
+			obs := out.Observation
+			if err != nil || len(f.output.writes) != 2 || obs == nil {
+				t.Fatalf("typing: %+v, err=%v, writes=%v", out, err, f.output.writes)
+			}
+			if timeout == 5 {
+				// Two 1 ms report delays precede the 5 ms observation budget.
+				if obs.OK || obs.RetCode != -13 || len(f.requests) != 1 || time.Since(start) != 7*time.Millisecond {
+					t.Fatalf("expected observation timeout: %+v after %v", obs, time.Since(start))
+				}
+				return
+			}
+			if !obs.OK || obs.Change == nil || obs.Change.Error != "" || len(f.requests) != 2 ||
+				time.Since(start) != 20*time.Millisecond || limiter.Allow("screenshot") {
+				t.Fatalf("paired observation: %+v, captures=%d elapsed=%v", obs, len(f.requests), time.Since(start))
 			}
 		})
 	}

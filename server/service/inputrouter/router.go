@@ -187,7 +187,7 @@ func (router *Router) RouteSession(session SessionID, data []byte) error {
 	return router.routeSessionAtEpoch(session, data, router.routingEpoch.Load(), nil)
 }
 
-// LastInput returns the last successful keyboard or mouse write from a user.
+// LastInput returns the last successful keyboard or pointer write from a user.
 // Unlike lastActive, it excludes rejected frames, cleanup and automatic motion.
 func (router *Router) LastInput() time.Time {
 	router.dispatch.Lock()
@@ -195,8 +195,8 @@ func (router *Router) LastInput() time.Time {
 	return router.lastInput
 }
 
-// Automatic motion never takes ownership of a user's pointer or releases
-// a held button. Check both mouse routes because layouts can expose both.
+// Dual layouts can expose a relative mouse alongside a pen or touchscreen.
+// A stationary contact can outlast the idle interval.
 func (router *Router) RouteIdlePointer(report []byte, idleSince time.Time) error {
 	return router.RouteCheckedPointer(hid.InternalInputSessionJiggler, report, func() error {
 		if router.lastInput.After(idleSince) {
@@ -206,6 +206,16 @@ func (router *Router) RouteIdlePointer(report []byte, idleSince time.Time) error
 		absolute := router.sessionReport(KindAbsolutePointer, router.owners[KindAbsolutePointer])
 		if (len(relative) == 4 && relative[0] != 0) || (len(absolute) == 7 && absolute[1] != 0) {
 			return errors.New("mouse button held")
+		}
+		stylus := router.sessionReport(KindStylus, router.owners[KindStylus])
+		if len(stylus) == 7 && stylus[1]&1 != 0 {
+			return errors.New("stylus tip held")
+		}
+		touch := router.sessionReport(KindTouchscreen, router.owners[KindTouchscreen])
+		for offset := 1; offset < len(touch)-1; offset += 6 {
+			if touch[offset]&1 != 0 {
+				return errors.New("touch contact held")
+			}
 		}
 		return nil
 	})
@@ -318,10 +328,7 @@ func (router *Router) routeSessionAtEpoch(session SessionID, data []byte, eventE
 		// A nudge has no buttons to release. Keeping it as a session would
 		// cause an extra HID write and could restore a stale viewer report.
 		if err == nil && session != SessionID(hid.InternalInputSessionJiggler) {
-			switch event.Kind {
-			case KindKeyboardState, KindRelativePointer, KindAbsolutePointer:
-				router.lastInput = router.now()
-			}
+			router.lastInput = router.now()
 			states := router.states[event.Kind]
 			if states == nil {
 				states = make(map[SessionID]routeState)

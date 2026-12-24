@@ -237,7 +237,9 @@ For example, watch a field while typing.
 
 The server takes a fresh baseline before sending input. A failed baseline
 prevents dispatch. Each side has its own `timeoutMs` budget, and input
-time is separate. The result includes `observation.change.detected` and
+time is separate. If the baseline just used the screenshot slot, the
+second capture waits for the next slot within its budget, even with
+`delayMs: 0`. The result includes `observation.change.detected` and
 `changedPixelRatio` (0–1). Check `change.error` first. If present, the
 comparison is unavailable even if the JPEG was returned successfully.
 
@@ -495,7 +497,10 @@ Replace the example ID with a live one. The same MCP session can use the
 most recent 32 images for up to 120 seconds (256 total across clients).
 The registry holds metadata only. Expiration, reconnection, an unavailable
 absolute mouse, conflicting geometry, or a changed video session, resolution,
-portal area or calibration requires a new screenshot. A window may move even
+portal area or calibration requires a new screenshot. If another input is
+busy at dispatch, the server rejects the capture click without sending it.
+Wait for that input to finish and take a fresh screenshot before targeting
+the next click. A window may move even
 when geometry is valid. Never combine pixel and normalized coordinates.
 
 To click **at the current pointer**, omit all coordinates and capture fields. You can

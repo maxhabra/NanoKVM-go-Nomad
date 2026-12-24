@@ -72,6 +72,41 @@ func TestAutomaticNudgeRespectsHeldButtons(t *testing.T) {
 	}
 }
 
+func TestIdlePointerRespectsDigitizerInput(t *testing.T) {
+	for _, kind := range []Kind{KindStylus, KindTouchscreen} {
+		output := &fakeOutput{}
+		router := New(output, nil)
+		now := time.Unix(100, 0)
+		router.now = func() time.Time { return now }
+		send := func(state byte) {
+			frame := append(makeHeader(SourceBrowserPointer, kind), stylusPayload(state, 100, 200, 0)...)
+			if kind == KindTouchscreen {
+				// The first contact has lifted. The second may still be down.
+				frame = append(makeHeader(SourceBrowserTouch, kind), 2)
+				frame = append(frame, touchContact(1, 0, 100, 200, 0)...)
+				frame = append(frame, touchContact(2, state, 300, 400, 0)...)
+			}
+			if err := router.RouteSession(7, frame); err != nil {
+				t.Fatal(err)
+			}
+		}
+		move := []byte{0, 10, 10, 0}
+		send(3)
+		down := now
+		now = now.Add(2 * time.Minute)
+		if !router.LastInput().Equal(down) || router.RouteIdlePointer(move, down) == nil || len(output.writes) != 1 {
+			t.Fatalf("kind %v: held contact did not inhibit movement", kind)
+		}
+		send(2) // In range, tip up.
+		if !router.LastInput().Equal(now) || router.RouteIdlePointer(move, down) == nil {
+			t.Fatalf("kind %v: lift did not reset idle time", kind)
+		}
+		if err := router.RouteIdlePointer(move, now); err != nil {
+			t.Fatalf("kind %v: still blocked after lift: %v", kind, err)
+		}
+	}
+}
+
 func TestAbsoluteWheelTimeoutIsNotReplayed(t *testing.T) {
 	output := &fakeOutput{err: os.ErrDeadlineExceeded}
 	router := New(output, nil)

@@ -159,7 +159,9 @@ func (m captureMapping) point(px, py int) (*[4]byte, error) {
 		if p < 0 || p >= n || origin < 0 || extent <= 0 || origin > source-extent || offset < origin || span <= 0 || offset > origin+extent-span {
 			return 0, fmt.Errorf("pixel or capture outside image bounds. No input was sent")
 		}
-		return (float64(offset-origin) + (float64(p)+0.5)*float64(span)/float64(n)) / float64(extent), nil
+		// The encoder aligns the portal to whole, even pixels. Locate the
+		// JPEG pixel in that actual source rectangle before calibration.
+		return (float64(offset) + (float64(p)+0.5)*float64(span)/float64(n)) / float64(source), nil
 	}
 	x, err := axis(px, m.width, m.capture.Left, m.capture.Width, m.content.Left, m.content.Width, m.sourceW)
 	if err != nil {
@@ -169,8 +171,7 @@ func (m captureMapping) point(px, py int) (*[4]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	sx, sy := m.profile.area.toSource(x, y)
-	x, y = applyHomography(m.profile.matrix, normalizedPoint{x: sx, y: sy})
+	x, y = applyHomography(m.profile.matrix, normalizedPoint{x: x, y: y})
 	if math.IsNaN(x) || math.IsNaN(y) {
 		return nil, fmt.Errorf("invalid capture calibration. No input was sent")
 	}

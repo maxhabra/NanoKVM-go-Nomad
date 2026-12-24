@@ -128,7 +128,13 @@ func (r *Remote) clickChecked(target *[4]byte, button string, count int, delay t
 	if err != nil {
 		return err
 	}
-	r.hidMu.Lock()
+	// A capture click has already checked the video session outside the HID
+	// lock. Never queue that result behind a paste or other input.
+	if check == nil {
+		r.hidMu.Lock()
+	} else if !r.hidMu.TryLock() {
+		return fmt.Errorf("input busy. No input was sent. Wait for input to finish and take a fresh screenshot")
+	}
 	defer r.hidMu.Unlock()
 
 	if target == nil {
