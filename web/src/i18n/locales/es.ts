@@ -276,6 +276,7 @@ const es = {
       inconsistentVideoMode: 'Reproducción en pausa. Se está reproduciendo otro modo de vídeo.',
       bandwidthWarning:
         'Es posible que el ancho de banda de la red no sea suficiente para la configuración de vídeo actual. Prueba a reducir la tasa de bits o de fotogramas.',
+      reconnecting: 'Reconectando…',
       webrtcConnectionFailed:
         'No se pudo establecer la conexión WebRTC. Cambia a un modo de vídeo Direct.',
       webrtcUnavailable: {

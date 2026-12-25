@@ -8,7 +8,8 @@ const AUTH_SESSION_NOTICE_KEY = 'nano-kvm-auth-session-notice';
 
 export type AuthSessionNotice = 'twoFactorEnabled' | 'systemTimeUpdated';
 
-let authSessionExpiring = false;
+const session = new AbortController();
+export const authSessionEnd = session.signal;
 
 function saveAuthSessionNotice(notice?: AuthSessionNotice) {
   if (!notice) return;
@@ -24,9 +25,9 @@ export function consumeAuthSessionNotice(): AuthSessionNotice | null {
 }
 
 export function expireAuthSession(notice?: AuthSessionNotice) {
-  if (authSessionExpiring) return;
+  if (authSessionEnd.aborted) return;
 
-  authSessionExpiring = true;
+  session.abort();
   saveAuthSessionNotice(notice);
   removeToken();
   window.location.reload();

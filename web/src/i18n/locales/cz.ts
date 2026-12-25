@@ -272,6 +272,7 @@ const cz = {
       inconsistentVideoMode: 'Přehrávání pozastaveno. Přehrává se jiný režim videa.',
       bandwidthWarning:
         'Síťová šířka pásma nemusí pro aktuální nastavení videa stačit. Zkuste snížit datový tok nebo snímkovou frekvenci.',
+      reconnecting: 'Opětovné připojování…',
       webrtcConnectionFailed:
         'Připojení WebRTC se nepodařilo navázat. Přepněte na režim videa Direct.',
       webrtcUnavailable: {

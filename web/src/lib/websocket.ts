@@ -1,7 +1,8 @@
-import { ICloseEvent, IMessageEvent, w3cwebsocket as W3cWebSocket } from 'websocket';
+import { IMessageEvent, w3cwebsocket as W3cWebSocket } from 'websocket';
 
-import { handleAuthSessionClose } from '@/lib/auth-session.ts';
 import { getBaseUrl } from '@/lib/service.ts';
+
+import { maintainConnection, type ConnectionAttempt } from './connection-recovery.ts';
 
 type MessageHandler = (message: IMessageEvent) => void;
 type SendData = number[] | ArrayBuffer | Uint8Array;
@@ -18,48 +19,43 @@ export enum MessageEvent {
 
 interface WsClientOptions {
   url?: string;
-  heartbeatInterval?: number;
-  reconnectInterval?: number;
-  maxReconnectAttempts?: number;
 }
 
-const DEFAULT_OPTIONS: Required<WsClientOptions> = {
-  url: `${getBaseUrl('ws')}/api/ws`,
-  heartbeatInterval: 10 * 1000,
-  reconnectInterval: 3 * 1000,
-  maxReconnectAttempts: 1
-};
-
 export class WsClient {
-  private readonly options: Required<WsClientOptions>;
+  private readonly url: string;
   private instance: W3cWebSocket | null = null;
-  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  private reconnectAttempts = 0;
-  private shouldReconnect = true;
+  private stop?: () => void;
+  private retrying = false;
+  private acknowledgedBefore = false;
+  private ready = false;
 
   private readonly eventHandlers = new Map<string, Set<MessageHandler>>();
   private readonly connectionStateHandlers = new Set<ConnectionStateHandler>();
 
   constructor(options: WsClientOptions = {}) {
-    this.options = { ...DEFAULT_OPTIONS, ...options };
+    this.url = options.url ?? getBaseUrl('ws') + '/api/ws';
   }
 
   public connect(): void {
-    this.shouldReconnect = true;
-    this.reconnectAttempts = 0;
-    this.createConnection();
+    if (this.stop) return;
+    this.stop = maintainConnection(
+      'input',
+      (attempt) => this.createConnection(attempt),
+      (retrying) => {
+        this.retrying = retrying;
+        if (retrying) this.notifyConnectionState('closed');
+      }
+    );
   }
 
   public close(): void {
-    this.shouldReconnect = false;
-    this.cleanup();
+    this.stop?.();
+    this.stop = undefined;
+    this.notifyConnectionState('closed');
+  }
 
-    if (this.instance && this.instance.readyState === W3cWebSocket.OPEN) {
-      this.instance.close();
-    }
-
-    this.instance = null;
+  public get isReconnecting() {
+    return this.retrying;
   }
 
   public on(type: string, handler: MessageHandler): () => void {
@@ -114,95 +110,50 @@ export class WsClient {
   }
 
   public get isConnected(): boolean {
-    return this.instance?.readyState === W3cWebSocket.OPEN;
+    return this.ready && this.instance?.readyState === W3cWebSocket.OPEN;
   }
 
-  private createConnection(): void {
-    this.cleanup();
+  private createConnection(attempt: ConnectionAttempt) {
     this.notifyConnectionState('connecting');
-
-    this.instance = new W3cWebSocket(this.options.url);
-    this.instance.binaryType = 'arraybuffer';
-
-    this.instance.onopen = this.handleOpen.bind(this);
-    this.instance.onclose = this.handleClose.bind(this);
-    this.instance.onerror = this.handleError.bind(this);
-    this.instance.onmessage = this.handleMessage.bind(this);
-  }
-
-  private handleOpen(): void {
-    this.reconnectAttempts = 0;
-    this.startHeartbeat();
-    this.notifyConnectionState('open');
-  }
-
-  private handleClose(event: ICloseEvent): void {
-    this.stopHeartbeat();
-    this.notifyConnectionState('closed');
-    if (handleAuthSessionClose(event)) {
-      this.shouldReconnect = false;
-      return;
-    }
-
-    this.scheduleReconnect();
-  }
-
-  private handleError(error: Error): void {
-    console.error('[WebSocket] Error:', error);
-  }
-
-  private handleMessage(message: IMessageEvent): void {
-    try {
-      const data = JSON.parse(message.data as string);
-      const handlers = this.eventHandlers.get(data.type);
-
-      if (handlers) {
-        handlers.forEach((handler) => handler(message));
+    const ws = new W3cWebSocket(this.url);
+    this.instance = ws;
+    ws.binaryType = 'arraybuffer';
+    attempt.signal.addEventListener('abort', () => {
+      this.ready = false;
+      this.instance = null;
+      if (ws.readyState === W3cWebSocket.OPEN || ws.readyState === W3cWebSocket.CONNECTING)
+        ws.close();
+    });
+    const markReady = () => {
+      if (attempt.signal.aborted || this.ready) return;
+      this.ready = true;
+      attempt.ready();
+      this.notifyConnectionState('open');
+    };
+    ws.onopen = () => {
+      if (attempt.signal.aborted) return;
+      // Legacy appliances never reply. Once support is proven, a replacement
+      // socket must demonstrate a working round trip before it accepts HID.
+      attempt.heartbeat(
+        () => ws.send(new Uint8Array([MessageEvent.Heartbeat, 1])),
+        this.acknowledgedBefore
+      );
+      if (!this.acknowledgedBefore) markReady();
+    };
+    ws.onclose = attempt.closed;
+    ws.onmessage = (message) => {
+      if (attempt.signal.aborted) return;
+      try {
+        const data = JSON.parse(message.data as string);
+        if (data.type === 'heartbeat') {
+          this.acknowledgedBefore = true;
+          attempt.acknowledge();
+          markReady();
+        } else this.eventHandlers.get(data.type)?.forEach((handler) => handler(message));
+      } catch {
+        console.warn('[viewer] invalid input message');
       }
-    } catch (err) {
-      console.log(err);
-    }
-  }
-
-  private startHeartbeat(): void {
-    this.stopHeartbeat();
-    this.heartbeatTimer = setInterval(() => {
-      this.send(new Uint8Array([MessageEvent.Heartbeat]));
-    }, this.options.heartbeatInterval);
-  }
-
-  private stopHeartbeat(): void {
-    if (this.heartbeatTimer) {
-      clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = null;
-    }
-  }
-
-  private scheduleReconnect(): void {
-    if (!this.shouldReconnect) {
-      return;
-    }
-
-    if (this.reconnectAttempts >= this.options.maxReconnectAttempts) {
-      console.error('[WebSocket] Max reconnect attempts reached');
-      return;
-    }
-
-    this.reconnectAttempts++;
-    console.log(`[WebSocket] Reconnecting... (attempt ${this.reconnectAttempts})`);
-
-    this.reconnectTimer = setTimeout(() => {
-      this.createConnection();
-    }, this.options.reconnectInterval);
-  }
-
-  private cleanup(): void {
-    this.stopHeartbeat();
-
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
+    };
   }
 
   private notifyConnectionState(state: WsConnectionState): void {

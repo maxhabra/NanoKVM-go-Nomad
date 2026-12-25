@@ -2,6 +2,8 @@ package ws
 
 import (
 	"encoding/json"
+	"errors"
+	"os"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -27,10 +29,9 @@ var nextInputSession atomic.Uint64
 
 func NewClient(ws *websocket.Conn) *Client {
 	client := &Client{
-		ws:            ws,
-		inputSession:  inputrouter.SessionID(nextInputSession.Add(1)),
-		debugStop:     make(chan struct{}),
-		lastHeartbeat: time.Time{},
+		ws:           ws,
+		inputSession: inputrouter.SessionID(nextInputSession.Add(1)),
+		debugStop:    make(chan struct{}),
 	}
 
 	hid.GetHid().Open()
@@ -40,29 +41,51 @@ func NewClient(ws *websocket.Conn) *Client {
 
 func (c *Client) Start() {
 	defer c.Close()
-	go c.watchInputCaptureDebug()
-	_ = c.Read()
+	go c.watchConnection()
+	if err := c.Read(); errors.Is(err, os.ErrDeadlineExceeded) {
+		log.Warn("input websocket timed out, releasing viewer session")
+	}
 }
 
 func (c *Client) Read() error {
-	var zeroTime time.Time
+	return c.read(30 * time.Second)
+}
+
+func (c *Client) read(pongTimeout time.Duration) error {
 	c.ws.SetReadLimit(maxInputWebSocketMessageSize)
-	_ = c.ws.SetReadDeadline(zeroTime)
+	_ = c.ws.SetReadDeadline(time.Time{})
 
 	for {
-		messageType, data, err := c.ws.ReadMessage()
+		_, data, err := c.ws.ReadMessage()
 		if err != nil {
 			return err
 		}
 
-		log.Debugf("received message %d: %v", messageType, data)
 		if len(data) == 0 {
 			log.Debug("ignore empty websocket message")
 			continue
 		}
 		switch data[0] {
 		case Heartbeat:
-			c.UpdateHeartbeat()
+			// Legacy clients send [0] and expect no response. [0,1] opts
+			// into application acknowledgements and native ping/pong. Native
+			// pongs work even when a background tab throttles its JS timers.
+			if len(data) != 2 || data[1] != 1 {
+				continue
+			}
+			if !c.probeEnabled.Load() {
+				refresh := func(string) error {
+					return c.ws.SetReadDeadline(time.Now().Add(pongTimeout))
+				}
+				c.ws.SetPongHandler(refresh)
+				if err := refresh(""); err != nil {
+					return err
+				}
+				c.probeEnabled.Store(true)
+			}
+			if err := c.Write("heartbeat", ""); err != nil {
+				return err
+			}
 		case KeyboardEvent:
 			c.RouteLegacyKeyboard(data[1:])
 		case MouseEvent:
@@ -93,7 +116,9 @@ func (c *Client) syncInputCaptureDebug() {
 	c.captureDebugEnabled.Store(enabled)
 }
 
-func (c *Client) watchInputCaptureDebug() {
+func (c *Client) watchConnection() {
+	ping := time.NewTicker(10 * time.Second)
+	defer ping.Stop()
 	c.syncInputCaptureDebug()
 	ticker := time.NewTicker(inputCaptureDebugPollInterval)
 	defer ticker.Stop()
@@ -101,6 +126,14 @@ func (c *Client) watchInputCaptureDebug() {
 		select {
 		case <-ticker.C:
 			c.syncInputCaptureDebug()
+		case <-ping.C:
+			if c.probeEnabled.Load() {
+				if err := c.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(closeMessageWait)); err != nil {
+					// Unblock Read so Start releases only this viewer's inputs.
+					_ = c.ws.Close()
+					return
+				}
+			}
 		case <-c.debugStop:
 			return
 		}
@@ -124,12 +157,6 @@ func (c *Client) Write(event string, data string) error {
 
 	_ = c.ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	return c.ws.WriteMessage(websocket.TextMessage, messageByte)
-}
-
-func (c *Client) UpdateHeartbeat() {
-	c.mutex.Lock()
-	defer c.mutex.Unlock()
-	c.lastHeartbeat = time.Now()
 }
 
 func (c *Client) Close() {

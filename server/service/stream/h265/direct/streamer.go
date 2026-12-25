@@ -32,7 +32,7 @@ func newStreamer() *Streamer {
 	return s
 }
 
-func (s *Streamer) addClient(ws *websocket.Conn) {
+func (s *Streamer) addClient(ws *websocket.Conn, resume string) *stream.DirectClient {
 	client := stream.NewDirectClient(ws)
 	replayFailed := false
 
@@ -48,16 +48,18 @@ func (s *Streamer) addClient(ws *websocket.Conn) {
 	s.mutex.Unlock()
 	if replayFailed {
 		s.removeClient(ws)
-		return
+		return nil
 	}
 
-	stream.SetActiveVideoMode(common.STREAM_TYPE_H265_DIRECT)
-	common.GetKvmVision().ForceIDR()
+	if stream.JoinVideoMode(common.STREAM_TYPE_H265_DIRECT, resume) {
+		common.GetKvmVision().ForceIDR()
+	}
 
 	if atomic.CompareAndSwapInt32(&s.running, 0, 1) {
 		go s.run()
 		log.Debug("h265 stream started")
 	}
+	return client
 }
 
 func (s *Streamer) removeClient(ws *websocket.Conn) {

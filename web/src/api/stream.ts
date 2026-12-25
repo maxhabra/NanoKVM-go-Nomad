@@ -67,26 +67,29 @@ export function setGop(gop: number) {
 }
 
 // WebRTC H.264 connection
-export function webrtcH264() {
-  return getWebSocket('/api/stream/h264/webrtc');
+export function webrtcH264(resume: ResumeMode = '') {
+  return getWebSocket('/api/stream/h264/webrtc', resume);
 }
 
 // direct H.264 connection
-export function directH264() {
-  return getWebSocket('/api/stream/h264/direct');
+export function directH264(resume: ResumeMode = '') {
+  return getWebSocket('/api/stream/h264/direct', resume);
 }
 
 // WebRTC H.265 connection
-export function webrtcH265() {
-  return getWebSocket('/api/stream/h265/webrtc');
+export function webrtcH265(resume: ResumeMode = '') {
+  return getWebSocket('/api/stream/h265/webrtc', resume);
 }
 
 // direct H.265 connection
-export function directH265() {
-  return getWebSocket('/api/stream/h265/direct');
+export function directH265(resume: ResumeMode = '') {
+  return getWebSocket('/api/stream/h265/direct', resume);
 }
 
-function getWebSocket(url: string) {
+type ResumeMode = '' | '1' | 'paused';
+
+function getWebSocket(url: string, resume: ResumeMode) {
+  if (resume) url += '?resume=' + resume;
   const baseUrl = getBaseUrl('ws');
 
   return new w3cwebsocket(`${baseUrl}${url}`);

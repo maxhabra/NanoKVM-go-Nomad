@@ -274,6 +274,7 @@ const ja = {
       inconsistentVideoMode: '再生を一時停止しました。別のビデオモードが再生中です。',
       bandwidthWarning:
         '現在の映像設定に対してネットワーク帯域幅が不足している可能性があります。ビットレートまたはフレームレートを下げてください。',
+      reconnecting: '再接続中…',
       webrtcConnectionFailed:
         'WebRTC 接続を確立できませんでした。Direct 映像モードに切り替えてください。',
       webrtcUnavailable: {

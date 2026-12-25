@@ -277,6 +277,7 @@ const de = {
       inconsistentVideoMode: 'Wiedergabe pausiert. Ein anderer Videomodus wird abgespielt.',
       bandwidthWarning:
         'Die Netzwerkbandbreite reicht möglicherweise nicht für die aktuellen Videoeinstellungen aus. Reduzieren Sie die Bitrate oder Bildrate.',
+      reconnecting: 'Verbindung wird wiederhergestellt…',
       webrtcConnectionFailed:
         'Die WebRTC-Verbindung konnte nicht hergestellt werden. Wechseln Sie zu einem Direct-Videomodus.',
       webrtcUnavailable: {

@@ -1,13 +1,21 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { useMediaQuery } from 'react-responsive';
 
-import { VideoMode } from '@/types';
+import { VideoMode, VideoStatus } from '@/types';
+import { suspendInput } from '@/lib/input-suspension.ts';
 import * as storage from '@/lib/localstorage.ts';
 import { getSupportedVideoModes, isWebrtcMode, isWebrtcSupported } from '@/lib/video.ts';
 import { client } from '@/lib/websocket.ts';
-import { videoBandwidthWarningAtom, videoModeAtom, videoParametersAtom } from '@/jotai/screen.ts';
+import {
+  inputReconnectingAtom,
+  videoBandwidthWarningAtom,
+  videoModeAtom,
+  videoParametersAtom,
+  videoReconnectingAtom,
+  videoStatusAtom
+} from '@/jotai/screen.ts';
 import { Head } from '@/components/head.tsx';
 
 import { ConnectFeatures } from './connect-features.tsx';
@@ -33,6 +41,17 @@ export const Desktop = () => {
 
   const [videoMode, setVideoMode] = useAtom(videoModeAtom);
   const bitrate = useAtomValue(videoParametersAtom).bitrate;
+  const [inputConnected, setInputConnected] = useState(client.isConnected);
+  const videoRetrying = useAtomValue(videoReconnectingAtom);
+  const status = useAtomValue(videoStatusAtom);
+  const canSendInput =
+    inputConnected && !videoRetrying && status !== VideoStatus.InconsistentVideoMode;
+  // Passive cleanup of the unmounted producers sends neutral reports first.
+  // The router also covers independent toolbar and WebHID senders.
+  useEffect(() => {
+    if (!canSendInput) return suspendInput('viewer-connection');
+  }, [canSendInput]);
+  const setInputRetrying = useSetAtom(inputReconnectingAtom);
   const setBandwidthWarning = useSetAtom(videoBandwidthWarningAtom);
 
   useEffect(() => {
@@ -52,15 +71,23 @@ export const Desktop = () => {
   }, [bitrate, setBandwidthWarning]);
 
   useEffect(() => {
+    // Unmount input producers across a disconnect. Their pressed keys, drag
+    // state and pending gestures must never migrate to a new input session.
+    const unsubscribe = client.onConnectionState((state) => {
+      setInputConnected(state === 'open');
+      setInputRetrying(client.isReconnecting);
+    });
     client.connect();
 
     const mode = getVideoMode() as VideoMode;
     setVideoMode(mode);
 
     return () => {
+      unsubscribe();
       client.close();
+      setInputRetrying(false);
     };
-  }, []);
+  }, [setInputRetrying, setVideoMode]);
 
   function getVideoMode() {
     const supportedModes = getSupportedVideoModes();
@@ -103,15 +130,15 @@ export const Desktop = () => {
           <Screen />
           <PortalController />
           <PortalSelectionOverlay />
-          <Mouse />
-          <Keyboard />
+          <Mouse connected={canSendInput} />
+          {canSendInput && <Keyboard />}
           <Onboarding />
           <OnboardingMobile />
-          <WebHIDInputRuntime />
+          {canSendInput && <WebHIDInputRuntime />}
         </>
       )}
 
-      <VirtualKeyboard />
+      {canSendInput && <VirtualKeyboard />}
     </MicrophoneProvider>
   );
 };

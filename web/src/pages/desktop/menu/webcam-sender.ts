@@ -2,7 +2,9 @@ import { releaseFrame, type CameraFrame, type webcamFrames } from './webcam-fram
 import { FramePacer, startupSeconds, WebcamQuality } from './webcam-quality.ts';
 
 type ActiveStatus = 'waiting' | 'calibrating' | 'sharing';
-export type WebcamReport = { status: ActiveStatus; sample: string } | { error: string };
+export type WebcamReport =
+  | { status: ActiveStatus; sample: string }
+  | { error: string; interrupted?: boolean };
 
 export function sendWebcam(
   url: string,
@@ -60,17 +62,17 @@ export function sendWebcam(
     source.close();
     ws.close();
   }
-  function fail(error: string) {
+  function fail(error: string, interrupted = false) {
     if (stopped) return;
     stop();
-    report({ error });
+    report(interrupted ? { error, interrupted } : { error });
   }
   function noFrames() {
     fail('No camera frames reached the Go+. Check the camera and start again.');
   }
   function watch() {
     clearTimeout(watchdog);
-    watchdog = setTimeout(() => fail('The Go+ stopped responding.'), 12000);
+    watchdog = setTimeout(() => fail('The Go+ stopped responding.', true), 12000);
   }
   function setStatus(next: ActiveStatus) {
     if (next === status) return;
@@ -234,8 +236,8 @@ export function sendWebcam(
     })
     .catch((err) => fail(err instanceof Error ? err.message : 'Camera capture failed.'));
   watch();
-  ws.onclose = (e) => fail(e.reason || 'The Go+ closed the camera connection.');
-  ws.onerror = () => fail('Could not connect to the Go+ camera service.');
+  ws.onclose = (e) => fail(e.reason || 'The Go+ closed the camera connection.', true);
+  ws.onerror = () => fail('Could not connect to the Go+ camera service.', true);
   ws.onmessage = ({ data }) => {
     if (stopped) return;
     watch();

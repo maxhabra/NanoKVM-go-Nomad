@@ -270,6 +270,7 @@ const en = {
       inconsistentVideoMode: 'Play paused. Another video mode is playing.',
       bandwidthWarning:
         'Network bandwidth may be insufficient for the current video settings. Try lowering the bitrate or frame rate.',
+      reconnecting: 'Reconnecting…',
       webrtcConnectionFailed: 'WebRTC could not connect. Please switch to a Direct video mode.',
       webrtcUnavailable: {
         title: 'WebRTC is unavailable',

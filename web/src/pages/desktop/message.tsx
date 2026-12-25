@@ -7,9 +7,11 @@ import { useTranslation } from 'react-i18next';
 import { VideoStatus } from '@/types';
 import { LAYER_VIDEO_STATUS_MESSAGE } from '@/lib/layers.ts';
 import {
+  inputReconnectingAtom,
   videoBandwidthWarningAtom,
   videoStatusAtom,
-  webrtcConnectionFailedAtom
+  webrtcConnectionFailedAtom,
+  videoReconnectingAtom
 } from '@/jotai/screen.ts';
 
 const videoMessageKey = 'video';
@@ -30,6 +32,9 @@ const isFullyInsideViewport = (notice: Element) => {
 export const Message = () => {
   const { t } = useTranslation();
   const videoStatus = useAtomValue(videoStatusAtom);
+  const inputRetrying = useAtomValue(inputReconnectingAtom);
+  const videoRetrying = useAtomValue(videoReconnectingAtom);
+  const reconnecting = videoRetrying || inputRetrying;
   const bandwidthWarning = useAtomValue(videoBandwidthWarningAtom);
   const webrtcConnectionFailed = useAtomValue(webrtcConnectionFailedAtom);
 
@@ -42,10 +47,15 @@ export const Message = () => {
 
   useLayoutEffect(() => {
     setMessageVisible(false);
-  }, [t, videoStatus, webrtcConnectionFailed]);
+  }, [t, videoStatus, reconnecting, webrtcConnectionFailed]);
 
   useEffect(() => {
-    if (videoStatus === VideoStatus.Normal && !bandwidthWarning && !webrtcConnectionFailed) {
+    if (
+      !reconnecting &&
+      videoStatus === VideoStatus.Normal &&
+      !bandwidthWarning &&
+      !webrtcConnectionFailed
+    ) {
       messageApi.destroy(videoMessageKey);
       return;
     }
@@ -53,7 +63,14 @@ export const Message = () => {
     let icon: ReactNode;
     let content: ReactNode;
 
-    if (webrtcConnectionFailed) {
+    if (reconnecting) {
+      icon = <MonitorPauseIcon size={16} className="text-yellow-500/80" />;
+      content = (
+        <div className="pl-2 text-sm" role="status">
+          {t('screen.reconnecting')}
+        </div>
+      );
+    } else if (webrtcConnectionFailed) {
       icon = <MonitorXIcon size={16} className="text-red-500/80" />;
       content = <div className="pl-2 text-sm">{t('screen.webrtcConnectionFailed')}</div>;
     } else if (bandwidthWarning && videoStatus === VideoStatus.Normal) {
@@ -102,7 +119,12 @@ export const Message = () => {
       content: <div ref={contentRef}>{content}</div>,
       // The bandwidth hint is a transient nudge: show it for 2s, then stop nagging.
       duration:
-        !webrtcConnectionFailed && bandwidthWarning && videoStatus === VideoStatus.Normal ? 2 : 0,
+        !reconnecting &&
+        !webrtcConnectionFailed &&
+        bandwidthWarning &&
+        videoStatus === VideoStatus.Normal
+          ? 2
+          : 0,
       className: 'mt-16',
       style: { visibility: messageVisible ? 'visible' : 'hidden' }
     });
@@ -125,7 +147,15 @@ export const Message = () => {
       viewport?.removeEventListener('resize', scheduleMeasure);
       viewport?.removeEventListener('scroll', scheduleMeasure);
     };
-  }, [bandwidthWarning, messageApi, messageVisible, t, videoStatus, webrtcConnectionFailed]);
+  }, [
+    bandwidthWarning,
+    messageApi,
+    messageVisible,
+    t,
+    videoStatus,
+    reconnecting,
+    webrtcConnectionFailed
+  ]);
 
   return (
     <div

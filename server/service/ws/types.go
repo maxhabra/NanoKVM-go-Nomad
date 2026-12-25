@@ -3,7 +3,6 @@ package ws
 import (
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/gorilla/websocket"
 
@@ -21,7 +20,7 @@ type Client struct {
 	legacySequence      uint32
 	captureDebugEnabled atomic.Bool
 	debugStop           chan struct{}
-	lastHeartbeat       time.Time
+	probeEnabled        atomic.Bool
 	mutex               sync.Mutex
 	closeOnce           sync.Once
 }

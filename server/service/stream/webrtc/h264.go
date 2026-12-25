@@ -99,7 +99,7 @@ func Connect(c *gin.Context) {
 		return
 	}
 
-	manager.AddClient(wsConn, client)
+	manager.AddClient(wsConn, client, c.Query("resume"))
 	defer manager.RemoveClient(wsConn)
 
 	// handle signaling

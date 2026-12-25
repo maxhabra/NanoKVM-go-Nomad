@@ -7,11 +7,9 @@ import { isMockedDevelopment } from '@/lib/runtime-mode.ts';
 import { isWebrtcMode, isWebrtcSupported } from '@/lib/video.ts';
 import { videoModeAtom } from '@/jotai/screen.ts';
 
-import { H264Direct } from './h264-direct.tsx';
-import { H264Webrtc } from './h264-webrtc.tsx';
-import { H265Direct } from './h265-direct.tsx';
-import { H265Webrtc } from './h265-webrtc.tsx';
+import { Direct } from './direct.tsx';
 import { NoSignalScreen } from './no-signal-screen.tsx';
+import { Webrtc } from './webrtc.tsx';
 
 let mockedScreen: LazyExoticComponent<ComponentType> | undefined;
 
@@ -39,9 +37,9 @@ export const Screen = () => {
       </Suspense>
     );
   } else if (videoMode === 'h265-direct') {
-    activeScreen = <H265Direct />;
+    activeScreen = <Direct key="h265" codec="h265" />;
   } else if (videoMode === 'h264-direct') {
-    activeScreen = <H264Direct />;
+    activeScreen = <Direct key="h264" codec="h264" />;
   } else if (isWebrtcMode(videoMode) && !webrtcSupported) {
     activeScreen = (
       <Flex className="h-screen w-screen" align="center" justify="center" role="alert">
@@ -53,9 +51,9 @@ export const Screen = () => {
       </Flex>
     );
   } else if (videoMode === 'h265-webrtc') {
-    activeScreen = <H265Webrtc />;
+    activeScreen = <Webrtc key="h265" codec="h265" />;
   } else {
-    activeScreen = <H264Webrtc />;
+    activeScreen = <Webrtc key="h264" codec="h264" />;
   }
 
   return (

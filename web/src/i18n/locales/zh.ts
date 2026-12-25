@@ -253,6 +253,7 @@ const zh = {
       captureDisabled: '视频采集已关闭，请前往“设置 > 设备 > 视频采集”开启。',
       inconsistentVideoMode: '已暂停，其他视频模式正在播放中',
       bandwidthWarning: '当前网络带宽可能不足以承载视频设置，建议降低码率或帧率。',
+      reconnecting: '正在重新连接…',
       webrtcConnectionFailed: 'WebRTC 连接未建立，请切换到 Direct 视频模式。',
       webrtcUnavailable: {
         title: 'WebRTC 不可用',

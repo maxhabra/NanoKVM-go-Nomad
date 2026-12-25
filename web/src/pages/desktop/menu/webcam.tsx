@@ -4,6 +4,7 @@ import { VideoIcon, VideoOffIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { getVirtualDevice, WEBCAM_CHANGED } from '@/api/virtual-device';
+import { CaptureResume } from '@/lib/capture-resume.ts';
 import { getBaseUrl } from '@/lib/service.ts';
 import { client } from '@/lib/websocket';
 import { MenuItem } from '@/components/menu-item.tsx';
@@ -27,7 +28,16 @@ export function useWebcamShare() {
   const [enabled, setEnabled] = useState(false);
   const [error, setError] = useState('');
   const finish = useRef<((reason?: string) => void) | null>(null);
-  const stop = useCallback(() => finish.current?.(), []);
+  const recovery = useRef(new CaptureResume());
+  const activeTrack = useRef<MediaStreamTrack | null>(null);
+  const stop = useCallback(() => {
+    recovery.current.cancel();
+    finish.current?.();
+  }, []);
+  const interrupt = useCallback(() => {
+    recovery.current.remember(activeTrack.current);
+    finish.current?.();
+  }, []);
 
   useEffect(() => {
     let current = true;
@@ -47,102 +57,120 @@ export function useWebcamShare() {
       if (state === 'closed') {
         ++version;
         setEnabled(false);
-        stop();
+        if (client.isReconnecting) interrupt();
+        else stop();
       }
       if (state === 'open') void refresh();
     });
     window.addEventListener(WEBCAM_CHANGED, refresh);
     window.addEventListener('focus', refresh);
-    window.addEventListener('offline', stop);
+    window.addEventListener('offline', interrupt);
     window.addEventListener('pagehide', stop);
     return () => {
       current = false;
       unsubscribe();
       window.removeEventListener(WEBCAM_CHANGED, refresh);
       window.removeEventListener('focus', refresh);
-      window.removeEventListener('offline', stop);
+      window.removeEventListener('offline', interrupt);
       window.removeEventListener('pagehide', stop);
       stop();
     };
-  }, [stop]);
+  }, [interrupt, stop]);
+
+  const start = useCallback(
+    async (deviceId: string, onError?: (reason: string) => void) => {
+      if (!enabled || finish.current) return;
+      recovery.current.cancel();
+      let frames: ReturnType<typeof webcamFrames> | undefined;
+      let media: MediaStream | undefined;
+      let stopSender: (() => void) | undefined;
+      function end(reason = '') {
+        if (finish.current !== end) return;
+        finish.current = null;
+        activeTrack.current = null;
+        stopSender?.();
+        media?.getTracks().forEach((track) => track.stop());
+        frames?.close();
+        setStatus('off');
+        setError(reason);
+        if (reason) onError?.(reason);
+      }
+
+      finish.current = end;
+      setDiagnostics('');
+      setStatus('starting');
+      setError('');
+      try {
+        if (!navigator.mediaDevices?.getUserMedia)
+          throw new Error('Open the Go+ over HTTPS to share a camera.');
+        media = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+            // Cameras commonly expose 30 fps. Pace the JPEG output independently.
+            frameRate: { ideal: 30 },
+            ...(deviceId ? { deviceId: { exact: deviceId } } : {})
+          }
+        });
+        if (finish.current !== end) {
+          media.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        const track = media.getVideoTracks()[0];
+        activeTrack.current = track;
+        track.onended = () => end('The camera disconnected.');
+        const stream = cameraFrameStream(track);
+        const url = getBaseUrl('ws') + '/api/stream/webcam';
+        const report = (message: WebcamReport) => {
+          if (finish.current !== end) return;
+          if ('error' in message) {
+            // The webcam socket can close before the control socket.
+            if (message.interrupted) recovery.current.remember(track);
+            end(message.error);
+          } else {
+            setDiagnostics(message.sample);
+            setStatus(message.status);
+          }
+        };
+        if (stream && typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined') {
+          const worker = new Worker(new URL('./webcam.worker.ts', import.meta.url), {
+            type: 'module'
+          });
+          worker.onmessage = (event: MessageEvent<WebcamReport>) => report(event.data);
+          worker.onerror = () => end('The webcam worker stopped.');
+          try {
+            worker.postMessage({ stream, url }, [stream]);
+            stopSender = () => worker.terminate();
+            return;
+          } catch (err) {
+            worker.terminate();
+            if (stream.locked) throw err;
+          }
+        }
+        frames = webcamFrames(stream ?? track);
+        await frames.prepare();
+        if (finish.current !== end) return;
+        const sender = sendWebcam(url, frames, report);
+        stopSender = sender.stop;
+      } catch (err) {
+        end(cameraError(err));
+      }
+    },
+    [enabled]
+  );
 
   useEffect(() => {
-    if (!enabled) stop();
-  }, [enabled, stop]);
-
-  async function start(deviceId: string, onError?: (reason: string) => void) {
-    if (!enabled || finish.current) return;
-    let frames: ReturnType<typeof webcamFrames> | undefined;
-    let media: MediaStream | undefined;
-    let stopSender: (() => void) | undefined;
-    function end(reason = '') {
-      if (finish.current !== end) return;
-      finish.current = null;
-      stopSender?.();
-      media?.getTracks().forEach((track) => track.stop());
-      frames?.close();
-      setStatus('off');
-      setError(reason);
-      if (reason) onError?.(reason);
+    if (!enabled) {
+      if (!client.isReconnecting) stop();
+      return;
     }
+    if (!client.isConnected) return;
+    void recovery.current.take('camera').then((id) => {
+      if (id && client.isConnected) void start(id);
+    });
+  }, [enabled, start, stop]);
 
-    finish.current = end;
-    setDiagnostics('');
-    setStatus('starting');
-    setError('');
-    try {
-      if (!navigator.mediaDevices?.getUserMedia)
-        throw new Error('Open the Go+ over HTTPS to share a camera.');
-      media = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: {
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-          // Cameras commonly expose 30 fps. Pace the JPEG output independently.
-          frameRate: { ideal: 30 },
-          ...(deviceId ? { deviceId: { exact: deviceId } } : {})
-        }
-      });
-      if (finish.current !== end) {
-        media.getTracks().forEach((track) => track.stop());
-        return;
-      }
-      const track = media.getVideoTracks()[0];
-      track.onended = () => end('The camera disconnected.');
-      const stream = cameraFrameStream(track);
-      const url = getBaseUrl('ws') + '/api/stream/webcam';
-      const report = (message: WebcamReport) => {
-        if (finish.current !== end) return;
-        if ('error' in message) end(message.error);
-        else {
-          setDiagnostics(message.sample);
-          setStatus(message.status);
-        }
-      };
-      if (stream && typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined') {
-        const worker = new Worker(new URL('./webcam.worker.ts', import.meta.url), {
-          type: 'module'
-        });
-        worker.onmessage = (event: MessageEvent<WebcamReport>) => report(event.data);
-        worker.onerror = () => end('The webcam worker stopped.');
-        try {
-          worker.postMessage({ stream, url }, [stream]);
-          stopSender = () => worker.terminate();
-          return;
-        } catch (err) {
-          worker.terminate();
-          if (stream.locked) throw err;
-        }
-      }
-      frames = webcamFrames(stream ?? track);
-      await frames.prepare();
-      if (finish.current !== end) return;
-      const sender = sendWebcam(url, frames, report);
-      stopSender = sender.stop;
-    } catch (err) {
-      end(cameraError(err));
-    }
-  }
   return {
     status,
     error,

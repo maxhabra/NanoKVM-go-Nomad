@@ -6,6 +6,7 @@ import { ClipboardIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { paste } from '@/api/hid';
+import { isInputSuspended } from '@/lib/input-suspension.ts';
 import { isKeyboardEnableAtom } from '@/jotai/keyboard.ts';
 
 const { TextArea } = Input;
@@ -29,6 +30,10 @@ export const Paste = () => {
 
   function submit() {
     if (isLoading || !inputValue) return;
+    if (isInputSuspended()) {
+      setErrMsg(t('screen.reconnecting'));
+      return;
+    }
     setIsLoading(true);
 
     paste(inputValue)

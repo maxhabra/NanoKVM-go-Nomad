@@ -274,6 +274,7 @@ const id = {
       inconsistentVideoMode: 'Pemutaran dijeda. Mode video lain sedang diputar.',
       bandwidthWarning:
         'Bandwidth jaringan mungkin tidak cukup untuk pengaturan video saat ini. Coba turunkan bitrate atau frame rate.',
+      reconnecting: 'Menghubungkan kembali…',
       webrtcConnectionFailed:
         'Koneksi WebRTC tidak dapat dibuat. Silakan beralih ke mode video Direct.',
       webrtcUnavailable: {

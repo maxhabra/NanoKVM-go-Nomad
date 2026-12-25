@@ -271,6 +271,7 @@ const pl = {
       inconsistentVideoMode: 'Odtwarzanie wstrzymane. Odtwarzany jest inny tryb wideo.',
       bandwidthWarning:
         'Przepustowość sieci może być niewystarczająca dla bieżących ustawień wideo. Spróbuj obniżyć szybkość transmisji lub liczbę klatek na sekundę.',
+      reconnecting: 'Ponowne łączenie…',
       webrtcConnectionFailed:
         'Nie udało się nawiązać połączenia WebRTC. Przełącz na tryb wideo Direct.',
       webrtcUnavailable: {

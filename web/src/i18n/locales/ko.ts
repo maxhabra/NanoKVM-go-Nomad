@@ -267,6 +267,7 @@ const ko = {
       inconsistentVideoMode: '재생이 일시중지되었습니다. 다른 비디오 모드가 재생 중입니다.',
       bandwidthWarning:
         '현재 비디오 설정에 비해 네트워크 대역폭이 부족할 수 있습니다. 비트레이트 또는 프레임 레이트를 낮춰 보세요.',
+      reconnecting: '다시 연결 중…',
       webrtcConnectionFailed: 'WebRTC 연결을 설정하지 못했습니다. Direct 영상 모드로 전환하세요.',
       webrtcUnavailable: {
         title: 'WebRTC를 사용할 수 없음',

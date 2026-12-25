@@ -13,6 +13,9 @@ type VideoModeBroker struct {
 	mu          sync.Mutex
 	subscribers map[uint64]chan struct{}
 	nextID      uint64
+
+	selectionMu sync.Mutex
+	selected    bool
 }
 
 type VideoModeSubscription struct {
@@ -70,6 +73,24 @@ func DefaultVideoModeBroker() *VideoModeBroker { return defaultVideoModeBroker }
 // SetActiveVideoMode is the single write path for the transport-level mode.
 // Store the mode before publishing so subscribers always observe the new value.
 func SetActiveVideoMode(mode uint8) {
-	common.GetKvmVision().SetStreamType(mode)
-	defaultVideoModeBroker.Publish()
+	JoinVideoMode(mode, "")
+}
+
+// JoinVideoMode lets a reconnect subscribe without overriding a newer
+// selection. After a service restart the first previously active viewer
+// can restore its mode. A viewer already paused by another mode cannot.
+func JoinVideoMode(mode uint8, resume string) bool {
+	return defaultVideoModeBroker.join(common.GetKvmVision(), mode, resume)
+}
+
+func (b *VideoModeBroker) join(vision *common.KvmVision, mode uint8, resume string) bool {
+	b.selectionMu.Lock()
+	defer b.selectionMu.Unlock()
+	if resume != "" && (b.selected || resume == "paused") {
+		return vision.StreamType() == mode
+	}
+	b.selected = true
+	vision.SetStreamType(mode)
+	b.Publish()
+	return true
 }

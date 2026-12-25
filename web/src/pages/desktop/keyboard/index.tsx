@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useAtomValue } from 'jotai';
 
 import { getOperatingSystem } from '@/lib/browser.ts';
@@ -28,12 +28,15 @@ export const Keyboard = () => {
   isPreviewModeRef.current = isPreviewMode;
 
   // Send key event helper
-  const sendKeyEvent = (type: 'keydown' | 'keyup', code: string) => {
-    const kb = keyboardRef.current;
-    const report =
-      type === 'keydown' ? kb.keyDown(code, swapCommandCtrl) : kb.keyUp(code, swapCommandCtrl);
-    sendReport(report);
-  };
+  const sendKeyEvent = useCallback(
+    (type: 'keydown' | 'keyup', code: string) => {
+      const kb = keyboardRef.current;
+      const report =
+        type === 'keydown' ? kb.keyDown(code, swapCommandCtrl) : kb.keyUp(code, swapCommandCtrl);
+      sendReport(report);
+    },
+    [swapCommandCtrl]
+  );
 
   // Init leader key handler
   const leaderKey = useLeaderKey(pressedKeys, sendKeyEvent);
@@ -67,7 +70,7 @@ export const Keyboard = () => {
       event.stopPropagation();
 
       const code = normalizeKeyCode(os, event);
-      if (!code || pressedKeys.current.has(code)) return;
+      if (!code || event.repeat || pressedKeys.current.has(code)) return;
 
       // Handle leader key
       const leaderHandled = leaderKeyRef.current.handleKeyDown(code);
@@ -168,7 +171,7 @@ export const Keyboard = () => {
 
       releaseKeys();
     };
-  }, [isKeyboardEnabled, isPreviewMode, swapCommandCtrl]);
+  }, [isKeyboardEnabled, isPreviewMode, os, sendKeyEvent]);
 
   function sendReport(report: Uint8Array) {
     if (isPreviewModeRef.current) {

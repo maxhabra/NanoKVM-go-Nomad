@@ -274,6 +274,7 @@ const nl = {
       inconsistentVideoMode: 'Afspelen gepauzeerd. Er wordt een andere videomodus afgespeeld.',
       bandwidthWarning:
         'De netwerkbandbreedte is mogelijk onvoldoende voor de huidige video-instellingen. Probeer de bitrate of framesnelheid te verlagen.',
+      reconnecting: 'Opnieuw verbinden…',
       webrtcConnectionFailed:
         'De WebRTC-verbinding kon niet worden gemaakt. Schakel over naar een Direct-videomodus.',
       webrtcUnavailable: {

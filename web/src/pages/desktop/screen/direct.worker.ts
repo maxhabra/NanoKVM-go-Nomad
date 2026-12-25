@@ -12,6 +12,7 @@ const PORTAL_DETECTION_SAMPLE_MAX = 520;
 let canvas: OffscreenCanvas | null = null;
 let ctx: OffscreenCanvasRenderingContext2D | null = null;
 let rendering: boolean = false;
+let firstFrame: number | undefined;
 let decoder: VideoDecoder | null = null;
 let config: { codec: string; optimizeForLatency: boolean } | null = null;
 let lastScreenWidth = 0;
@@ -42,12 +43,17 @@ self.onmessage = (event: MessageEvent) => {
     case 'set_portal_detection':
       setPortalDetectionEnabled(enabled === true);
       break;
+    case 'begin':
+      firstFrame = event.data.generation;
+      break;
     case 'ws_message':
       handleWsMessage(data);
       break;
     case 'error':
     case 'close':
+      firstFrame = undefined;
       resetDecoder();
+      if (canvas && ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
       break;
   }
 };
@@ -163,6 +169,10 @@ function renderFrame(frame: VideoFrame) {
   }
 
   ctx.drawImage(frame, 0, 0, canvas.width, canvas.height);
+  if (firstFrame !== undefined) {
+    self.postMessage({ type: 'first_frame', generation: firstFrame });
+    firstFrame = undefined;
+  }
   detectPortalAreaFromCanvas();
   frame.close();
 }

@@ -254,6 +254,7 @@ const zh_tw = {
       captureDisabled: '視訊擷取已關閉，請前往「設定 > 設備 > 視訊擷取」開啟。',
       inconsistentVideoMode: '播放已暫停。另一種視訊模式正在播放。',
       bandwidthWarning: '目前網路頻寬可能不足以承載視訊設定，建議降低位元率或幀率。',
+      reconnecting: '正在重新連線…',
       webrtcConnectionFailed: 'WebRTC 連線未建立，請切換到 Direct 視訊模式。',
       webrtcUnavailable: {
         title: 'WebRTC 無法使用',

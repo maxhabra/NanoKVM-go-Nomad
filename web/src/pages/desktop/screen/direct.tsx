@@ -3,7 +3,7 @@ import { useAtomValue, useSetAtom } from 'jotai';
 
 import * as api from '@/api/stream.ts';
 import { VideoStatus } from '@/types';
-import { handleAuthSessionClose } from '@/lib/auth-session.ts';
+import { maintainConnection } from '@/lib/connection-recovery.ts';
 import { initialScreenCropState } from '@/lib/screen-crop.ts';
 import {
   detectedScreenAreaAtom,
@@ -12,6 +12,7 @@ import {
   remoteScreenAspectRatioAtom,
   screenSourceSizeAtom,
   videoParametersAtom,
+  videoReconnectingAtom,
   videoStatusAtom
 } from '@/jotai/screen.ts';
 
@@ -20,7 +21,8 @@ import { ScreenViewport } from './screen-viewport.tsx';
 import { useScreenLayout } from './use-screen-layout.ts';
 import { parseStreamEvent, parseVideoStatusUpdate } from './video-status.ts';
 
-export const H264Direct = () => {
+export const Direct = ({ codec }: { codec: 'h264' | 'h265' }) => {
+  const setReconnecting = useSetAtom(videoReconnectingAtom);
   const videoParameters = useAtomValue(videoParametersAtom);
   const portalMode = useAtomValue(portalModeAtom);
   const currentVideoStatus = useAtomValue(videoStatusAtom);
@@ -49,7 +51,10 @@ export const H264Direct = () => {
 
     const worker = new DirectWorker();
     workerRef.current = worker;
+    let generation = 0;
+    let drawn: (() => void) | undefined;
     worker.onmessage = (event: MessageEvent) => {
+      if (event.data?.type === 'first_frame' && event.data.generation === generation) drawn?.();
       if (event.data?.type === 'screen_size_changed' && event.data.aspectRatio) {
         canvas.dataset.mediaWidth = String(event.data.width);
         canvas.dataset.mediaHeight = String(event.data.height);
@@ -69,52 +74,50 @@ export const H264Direct = () => {
     const offscreen = canvas.transferControlToOffscreen();
     worker.postMessage(
       {
-        type: 'init_h264',
+        type: codec === 'h264' ? 'init_h264' : 'init_h265',
         canvas: offscreen,
         enabled: portalDetectionEnabledRef.current
       },
       [offscreen]
     );
 
-    const ws = api.directH264();
-    ws.binaryType = 'arraybuffer';
-
-    ws.onmessage = (event) => {
-      if (typeof event.data === 'string') {
-        const streamEvent = parseStreamEvent(event.data);
-        const videoStatus = streamEvent && parseVideoStatusUpdate(streamEvent);
-        if (videoStatus) {
-          setVideoStatus(videoStatus.status);
-        }
-        return;
-      }
-
-      if (!(event.data instanceof ArrayBuffer)) {
-        return;
-      }
-
-      try {
-        worker.postMessage({ type: 'ws_message', data: event.data }, [event.data]);
-      } catch (error) {
-        console.error('Error processing WebSocket message:', error);
-      }
-    };
-
-    ws.onerror = () => {
-      worker.postMessage({ type: 'error' });
-    };
-
-    ws.onclose = (event) => {
-      if (handleAuthSessionClose(event)) return;
-
-      worker.postMessage({ type: 'close' });
-    };
-
+    let paused = false;
+    const stop = maintainConnection(
+      codec === 'h264' ? 'h264-direct' : 'h265-direct',
+      (attempt) => {
+        const resume = attempt.resuming ? (paused ? 'paused' : '1') : '';
+        const ws = codec === 'h264' ? api.directH264(resume) : api.directH265(resume);
+        ws.binaryType = 'arraybuffer';
+        worker.postMessage({ type: 'begin', generation: ++generation });
+        drawn = attempt.ready;
+        attempt.signal.addEventListener('abort', () => {
+          drawn = undefined;
+          worker.postMessage({ type: 'close' });
+          ws.close();
+        });
+        ws.onclose = attempt.closed;
+        ws.onopen = () => attempt.heartbeat(() => ws.send('heartbeat'));
+        ws.onmessage = ({ data }) => {
+          if (attempt.signal.aborted) return;
+          if (typeof data === 'string') {
+            if (data === 'heartbeat') return attempt.acknowledge();
+            const event = parseStreamEvent(data);
+            const update = event && parseVideoStatusUpdate(event);
+            if (!update) return;
+            paused = update.status === VideoStatus.InconsistentVideoMode;
+            setVideoStatus(update.status);
+            // Sleeping HDMI needs input to wake. Normal status alone can be
+            // cached and must never re-enable control over a stale canvas.
+            if (!update.isPlaying) attempt.ready();
+          } else if (data instanceof ArrayBuffer) {
+            worker.postMessage({ type: 'ws_message', data }, [data]);
+          }
+        };
+      },
+      setReconnecting
+    );
     return () => {
-      workerRef.current = null;
-      if (ws.readyState === 1) {
-        ws.close();
-      }
+      stop();
       worker.terminate();
       setDetectedArea(initialScreenCropState);
       setDetectionPhase('idle');
@@ -124,6 +127,8 @@ export const H264Direct = () => {
       setVideoStatus(VideoStatus.Normal);
     };
   }, [
+    codec,
+    setReconnecting,
     setDetectedArea,
     setDetectionPhase,
     setRemoteScreenAspectRatio,

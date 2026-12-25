@@ -276,6 +276,7 @@ const fr = {
       inconsistentVideoMode: 'Lecture interrompue. Un autre mode vidéo est en cours de lecture.',
       bandwidthWarning:
         'La bande passante réseau est peut-être insuffisante pour les paramètres vidéo actuels. Essayez de réduire le débit ou la fréquence d’images.',
+      reconnecting: 'Reconnexion…',
       webrtcConnectionFailed:
         'La connexion WebRTC n’a pas pu être établie. Passez à un mode vidéo Direct.',
       webrtcUnavailable: {

@@ -40,7 +40,7 @@ func (m *WebRTCManager) watchVideoMode(subscription *stream.VideoModeSubscriptio
 	}
 }
 
-func (m *WebRTCManager) AddTrack(ws *websocket.Conn, track *Track) {
+func (m *WebRTCManager) AddTrack(ws *websocket.Conn, track *Track, resume string) {
 	m.mutex.Lock()
 	m.tracks[ws] = track
 	total := m.updateTrackSnapshotLocked()
@@ -51,8 +51,9 @@ func (m *WebRTCManager) AddTrack(ws *websocket.Conn, track *Track) {
 	}
 	m.mutex.Unlock()
 
-	stream.SetActiveVideoMode(common.STREAM_TYPE_H265_WEBRTC)
-	m.RequestKeyframe()
+	if stream.JoinVideoMode(common.STREAM_TYPE_H265_WEBRTC, resume) {
+		m.RequestKeyframe()
+	}
 
 	log.Debugf("added track %s, total tracks: %d", ws.RemoteAddr(), total)
 }

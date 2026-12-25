@@ -267,6 +267,7 @@ const th = {
       inconsistentVideoMode: 'การเล่นหยุดชั่วคราว กำลังเล่นโหมดวิดีโออื่น',
       bandwidthWarning:
         'แบนด์วิดท์เครือข่ายอาจไม่เพียงพอสำหรับการตั้งค่าวิดีโอปัจจุบัน ลองลดบิตเรตหรืออัตราเฟรม',
+      reconnecting: 'กำลังเชื่อมต่อใหม่…',
       webrtcConnectionFailed:
         'ไม่สามารถสร้างการเชื่อมต่อ WebRTC ได้ โปรดเปลี่ยนเป็นโหมดวิดีโอ Direct',
       webrtcUnavailable: {

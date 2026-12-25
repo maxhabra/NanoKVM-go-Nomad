@@ -35,13 +35,22 @@ func Connect(c *gin.Context) {
 
 	_ = ws.SetReadDeadline(time.Time{})
 
-	streamer.addClient(ws)
+	client := streamer.addClient(ws, c.Query("resume"))
+	if client == nil {
+		return
+	}
 	defer streamer.removeClient(ws)
 
 	for {
-		if _, _, err := ws.ReadMessage(); err != nil {
+		kind, data, err := ws.ReadMessage()
+		if err != nil {
 			log.Debugf("failed to read message (client disconnected): %s", err)
 			return
+		}
+		if kind == websocket.TextMessage && string(data) == "heartbeat" {
+			if err := client.WriteMessage(websocket.TextMessage, data); err != nil {
+				return
+			}
 		}
 	}
 }
