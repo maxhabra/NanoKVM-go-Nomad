@@ -14,10 +14,11 @@ import (
 )
 
 // Version the MCP tool surface independently of firmware and the MCP protocol.
-const mcpServerVersion = "v1.2.0"
+const mcpServerVersion = "v1.3.0"
 
 const mcpInstructions = `Control the remote computer via USB keyboard and mouse. Use screenshot for a live HDMI view when the target or focus is uncertain. Memory Fabric tools, when listed, read stored history and OCR that may be stale.
 Reuse a verified view and group predictable input while focus is stable. Skip observation for predictable intermediate actions. For navigation, dialogs or important edits, add observe to press_keys, click_mouse or type_text. Inspect the returned JPEG directly. If it verifies the task, stop. Crop only known regions. Use click_mouse in capture mode for pixels in that image.
+For a delayed dialog use observe.waitFor="settled" to wait for change then stability, or "change" for the first difference. For an ongoing transition use wait_for_screen without input. Inspect wait.status and the image even on timeout.
 Success confirms dispatch only. If the image is missing or still changing, use screenshot. Never repeat input to get an image.
 Before a long or retryable type_text, save a fresh operationId. If the reply is lost, call type_text_status with that ID first. While running, keep focus and wait, or use cancel_type_text to stop. If interrupted, untracked or unknown, inspect the field with screenshot before correcting it. Never replay blindly.`
 
@@ -78,7 +79,7 @@ type MoveMouseParams struct {
 }
 
 type ClickMouseParams struct {
-	CaptureID       string             `json:"captureId,omitempty" jsonschema:"Capture only. Copy captureId from screenshot or observation in this MCP session within 120 seconds. Refresh if the target moved."`
+	CaptureID       string             `json:"captureId,omitempty" jsonschema:"Capture only. Copy captureId from screenshot, wait_for_screen or observation in this MCP session within 120 seconds. Refresh if the target moved."`
 	PixelX          *int               `json:"pixelX,omitempty" jsonschema:"Zero-based column in the original returned JPEG, before client resizing."`
 	PixelY          *int               `json:"pixelY,omitempty" jsonschema:"Zero-based row in the original returned JPEG, before client resizing."`
 	Button          string             `json:"button" jsonschema:"left or right. Pointer clicks also support middle, back and forward"`
@@ -111,7 +112,7 @@ func clickMouseTool() *mcp.Tool {
 	schema.Properties["coordinateSpace"].Pattern = `\S`
 	return &mcp.Tool{
 		Name: "click_mouse",
-		Description: "Click a pixel in a screenshot or observation using mode=capture, captureId and original JPEG pixelX/pixelY, even for crops. " +
+		Description: "Click a pixel in a screenshot, wait_for_screen result or observation using mode=capture, captureId and original JPEG pixelX/pixelY, even for crops. " +
 			"Or use mode=absolute with both x and y normalized to 0..1 across the full content area. Both require an absolute mouse. " +
 			"For the current pointer omit coordinates and captureId. On absolute-only USB, position it first with absolute move_mouse. On iPhone, right-click once first. " +
 			"Include observe to verify a UI change. Omit it for predictable intermediate clicks.",
@@ -143,17 +144,18 @@ type ScreenshotContentRect struct {
 
 type ScreenshotResult struct {
 	mapping    *captureMapping
-	Change     *ScreenChange `json:"change,omitempty"`
-	OK         bool          `json:"ok"`
-	RetCode    int           `json:"retCode"`
-	Message    string        `json:"message"`
-	SessionID  string        `json:"sessionId,omitempty"`
-	CaptureID  string        `json:"captureId,omitempty"`
-	CapturedAt string        `json:"capturedAt,omitempty"`
-	Source     string        `json:"source,omitempty"`
-	Width      int           `json:"width"`
-	Height     int           `json:"height"`
-	Size       int           `json:"size"`
+	Wait       *ScreenWaitResult `json:"wait,omitempty"`
+	Change     *ScreenChange     `json:"change,omitempty"`
+	OK         bool              `json:"ok"`
+	RetCode    int               `json:"retCode"`
+	Message    string            `json:"message"`
+	SessionID  string            `json:"sessionId,omitempty"`
+	CaptureID  string            `json:"captureId,omitempty"`
+	CapturedAt string            `json:"capturedAt,omitempty"`
+	Source     string            `json:"source,omitempty"`
+	Width      int               `json:"width"`
+	Height     int               `json:"height"`
+	Size       int               `json:"size"`
 	// SourceWidth/SourceHeight describe the whole captured frame. Width/Height
 	// above stay the size of the returned image.
 	//
@@ -238,7 +240,7 @@ func registerTools(server *mcp.Server, remote *Remote, limiter *toolRateLimiter)
 	}, typingControlHandler(remote, limiter, true))
 	registerControlTool(names, server, &mcp.Tool{
 		Name: "press_keys",
-		Description: "Press and release one key or shortcut. Include observe to inspect a menu, dialog or new application in the same call. " +
+		Description: "Press and release one key or shortcut. Include observe to inspect a menu, dialog or new application in the same call. For a delayed dialog use observe.waitFor=settled. " +
 			"Omit it for predictable intermediate shortcuts. Use type_text for strings.",
 		InputSchema: actionSchema(PressKeysParams{Keys: []string{"ControlLeft", "KeyN"}, Observe: &ObservationParams{DelayMS: new(350)}}),
 	}, pressKeysHandler(remote, limiter))
@@ -259,6 +261,12 @@ func registerTools(server *mcp.Server, remote *Remote, limiter *toolRateLimiter)
 			"Use captureId with click_mouse mode=capture in this session within 120 seconds.",
 		InputSchema: screenshotSchema(),
 	}, remote.screenshotHandler(limiter))
+	registerControlTool(names, server, &mcp.Tool{
+		Name:        "wait_for_screen",
+		Description: "Watch live HDMI without input. Use change for the first difference from now, settled for an already moving region to become quiet. For new input prefer observe.waitFor. Check wait.status and inspect the last JPEG even on timeout. Never repeat input to recover an image.",
+		InputSchema: waitForScreenSchema(),
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+	}, remote.waitForScreenHandler(limiter))
 	registerControlTool(names, server, &mcp.Tool{
 		Name:        "media_session_help",
 		Description: "Read the WebRTC contract before implementing live media. Includes signaling, track directions, Opus framing, pacing, interruption, recovery and examples. For a still image use screenshot.",
@@ -477,10 +485,7 @@ func (remote *Remote) screenshotHandler(limiter *toolRateLimiter) mcp.ToolHandle
 		if err := input.validate(); err != nil {
 			return nil, ScreenshotResult{}, err
 		}
-		timeout := defaultObservationTimeoutMS
-		if input.TimeoutMS != nil {
-			timeout = *input.TimeoutMS
-		}
+		timeout := input.timeoutMS()
 		input.TimeoutMS = &timeout
 		ctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Millisecond)
 		defer cancel()

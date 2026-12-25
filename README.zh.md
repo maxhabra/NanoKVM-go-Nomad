@@ -150,7 +150,7 @@ Sipeed 提供了可选的 MCP 服务，用于截屏和发送输入。在 **Setti
 
 #### MCP 输入恢复
 
-使用 MCP 服务器 v1.2.0 时，请在调用 `type_text` 输入长文本前生成并保存新的 `operationId`。如果连接中断，重新连接后用该 ID 调用 `type_text_status`。如需停止，请调用 `cancel_type_text`，然后检查输入框。输入结束后，ID 保留十分钟。服务器重启会清空记录。[示例与恢复限制](docs/mcp-usage.md#typing-recovery)
+使用 MCP 服务器 v1.2.0 或更高版本时，请在调用 `type_text` 输入长文本前生成并保存新的 `operationId`。如果连接中断，重新连接后用该 ID 调用 `type_text_status`。如需停止，请调用 `cancel_type_text`，然后检查输入框。输入结束后，ID 保留十分钟。服务器重启会清空记录。[示例与恢复限制](docs/mcp-usage.md#typing-recovery)
 
 在三次模拟测试中，每次重试输入 1,024 个字符，启用保护后，USB 键盘报告数均从 4,096 降至 2,048。在 Go+ 实机上断开连接，重新连接后分别在输入过程中和结束后重试，记事本中最终仍为 1,024 个字符。默认报告间隔保持为 30 毫秒。[测试结果与更短间隔的对比](docs/mcp-typing-recovery.md)
 
@@ -160,13 +160,15 @@ Sipeed 提供了可选的 MCP 服务，用于截屏和发送输入。在 **Setti
 
 在 `click_mouse`、`press_keys` 或 `type_text` 中加入 `"observe": {}`，即可获取整个内容区域的最新 JPEG 截图。省略该参数时，返回结果保持不变。此功能无需启用 Memory Fabric。
 
-例如，在使用 Ctrl+O 打开文件的应用中，向 `press_keys` 传入以下参数，等待 350 毫秒让对话框显示出来后再截图。
+在 MCP v1.3.0 中，可用 `press_keys` 发送一次 Ctrl+O，等画面发生变化并稳定 200 毫秒后返回文件对话框的截图。
 
 ```json
-{"keys":["ControlLeft","KeyO"],"observe":{"delayMs":350}}
+{"keys":["ControlLeft","KeyO"],"observe":{"waitFor":"settled"}}
 ```
 
-若只需检查某个输入框，可在 `observe` 中设置 `x`、`y`、`w` 和 `h`。以内容区域左上角为原点，单位为像素。绝对定位点击仍使用归一化坐标。默认在输入结束后等待 150 毫秒，JPEG 质量为 85，截图总超时时间为 2,000 毫秒，包含等待时间。
+若只需等待首次变化，可用 `"waitFor":"change"`。如果无需发送输入，可调用 [`wait_for_screen`](docs/mcp-usage.md#wait_for_screen)。即使超时也要检查 `wait.status` 和返回的截图。不要为了获取截图而重复发送快捷键。[模拟测试结果](docs/mcp-screen-wait.md)
+
+若只需检查某个输入框，可在 `observe` 中设置 `x`、`y`、`w` 和 `h`。以内容区域左上角为原点，单位为像素。绝对定位点击仍使用归一化坐标。单次截图默认在输入结束后等待 150 毫秒，JPEG 质量为 85，截图总超时时间为 2,000 毫秒，包含等待时间。
 
 使用 `click_mouse` 的 `mode=capture`，传入同一 MCP 会话中最近 120 秒内返回的 `captureId` 以及原始 JPEG 中从零开始的 `pixelX` 和 `pixelY`。截图和操作反馈采用相同的裁剪规则。设置 `observe.detectChange` 可以比较输入前后的指定区域。画面变化并不代表操作已完成。
 

@@ -150,7 +150,7 @@ Sipeed provides the optional MCP service for screen capture and input. Enable **
 
 #### MCP typing recovery
 
-With MCP server v1.2.0, generate a fresh `operationId` before sending a long `type_text` call. If the connection drops, reconnect and call `type_text_status` with that ID. Use `cancel_type_text` to stop, then inspect the field. IDs survive reconnects for ten minutes after typing ends and disappear on server restart. [Examples and recovery limits](docs/mcp-usage.md#typing-recovery)
+With MCP server v1.2.0 or later, generate a fresh `operationId` before sending a long `type_text` call. If the connection drops, reconnect and call `type_text_status` with that ID. Use `cancel_type_text` to stop, then inspect the field. IDs survive reconnects for ten minutes after typing ends and disappear on server restart. [Examples and recovery limits](docs/mcp-usage.md#typing-recovery)
 
 In three simulated retries of a 1,024-character block, protection cut USB keyboard reports from 4,096 to 2,048 each time. On a Go+, retries during and after a real disconnect left exactly 1,024 characters in Notepad. The default stays at 30 ms per report. [Results and shorter delay tests](docs/mcp-typing-recovery.md)
 
@@ -160,13 +160,15 @@ In a [local model test](docs/mcp-typing-recovery.md#client-guidance), a client r
 
 Add `"observe": {}` to `click_mouse`, `press_keys` or `type_text` to get a fresh JPEG of the full content area. Omit it to keep the original response. This works with Memory Fabric disabled.
 
-For example, in an application that uses Ctrl+O to open a file, send these arguments to `press_keys` to give the dialog 350 ms to appear before capture.
+With MCP v1.3.0, `press_keys` can send Ctrl+O once and return the file dialog after the screen changes and stays quiet for 200 ms.
 
 ```json
-{"keys":["ControlLeft","KeyO"],"observe":{"delayMs":350}}
+{"keys":["ControlLeft","KeyO"],"observe":{"waitFor":"settled"}}
 ```
 
-To check just one field, set `x`, `y`, `w` and `h` inside `observe` in pixels relative to the top left of the content area. Absolute clicks still use normalized coordinates. The defaults are a 150 ms delay after input, JPEG quality 85 and a 2,000 ms timeout that includes the delay.
+Use `"waitFor":"change"` for the first visible difference. To wait without sending input, call [`wait_for_screen`](docs/mcp-usage.md#wait_for_screen). Check `wait.status` and inspect the returned image even on timeout. Never repeat a shortcut to get another frame. [Synthetic comparison](docs/mcp-screen-wait.md)
+
+To check just one field, set `x`, `y`, `w` and `h` inside `observe` in pixels relative to the top left of the content area. Absolute clicks still use normalized coordinates. For a one-shot observation the defaults are a 150 ms delay after input, JPEG quality 85 and a 2,000 ms timeout that includes the delay.
 
 To click a pixel in a screenshot or observation, use [`click_mouse` in capture mode](docs/mcp-usage.md#click_mouse) with its `captureId`, `pixelX` and `pixelY`. Use the original JPEG pixels in the same MCP session within 120 seconds. Both tools align crops identically. Set `observe.detectChange` to compare the region before and after input. A visible change alone cannot confirm completion.
 

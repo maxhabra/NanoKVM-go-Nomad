@@ -107,9 +107,10 @@ independently of the device firmware and negotiated MCP protocol.
 After upgrading, disconnect and reconnect the MCP client. Restart any bridge
 that caches tool definitions, refresh the tool list and start a new chat if
 the old descriptions persist. Check the [handshake](#curl-smoke-test) for
-`serverInfo.name` of `nanokvm-remote-control`, version `v1.2.0` for this revision,
+`serverInfo.name` of `nanokvm-remote-control`, version `v1.3.0` for this revision,
 and `instructions`. Look for `observe` in the descriptions and input schemas of
-all three input actions below. Check for `operationId`, `type_text_status` and
+all three input actions below. Look for `wait_for_screen` and `observe.waitFor`.
+Check for `operationId`, `type_text_status` and
 `cancel_type_text`. After reconnecting, check any pending paste first. Use a
 new capture for visual checks because capture IDs belong to the old session.
 
@@ -120,6 +121,8 @@ new capture for visual checks because capture IDs belong to the old session.
 | Recover a long paste | Save a fresh `operationId` before calling `type_text`. On reconnect, query `type_text_status` first. |
 | Stop a running paste | Call `cancel_type_text` with the saved ID only when a stop is intended. Check for a terminal state before editing. |
 | Check the result of a click, shortcut or edit | Include `observe` on `click_mouse`, `press_keys` or `type_text`. Inspect that JPEG directly. Crop a known region. |
+| Open a dialog with variable timing | Include `"observe":{"waitFor":"settled"}` in the action. Inspect the result even on timeout. |
+| Wait without sending input | Use [`wait_for_screen`](#wait_for_screen) for a future change or to let an ongoing transition settle. |
 | Click a control visible in a crop | Pass its original JPEG pixels and `captureId` to `click_mouse` in capture mode. |
 | Recover from a missing image or a transition | Let the UI respond, then use `screenshot` before considering another input attempt. |
 | Find past activity or text | When Memory Fabric is available, use `recent_activity` or `search_captures`. |
@@ -184,8 +187,9 @@ known point and inspect the new screen in one `click_mouse` call.
 {"button":"left","mode":"absolute","x":0.6,"y":0.4,"observe":{}}
 ```
 
-If the default 150 ms catches a menu or dialog mid-animation, try 300–500 ms
-after `press_keys`.
+If the default 150 ms catches a dialog mid-animation, let
+[`press_keys` wait for it to settle](#wait_for_screen). For a predictable
+transition you can still choose a fixed delay.
 
 ```json
 {"keys":["ControlLeft","KeyO"],"observe":{"delayMs":350,"timeoutMs":2000}}
@@ -205,7 +209,7 @@ speed. The inner one applies once after the final key release.
 
 | Integer in `observe` | Default | Meaning |
 | --- | ---: | --- |
-| `delayMs` | 150 | Wait after input, in milliseconds. Use `0` for immediate capture. |
+| `delayMs` | 150 | One-shot observations only. Wait after input, in milliseconds. Use `0` for immediate capture. |
 | `timeoutMs` | 2000 | Total observation time, 1–30000 ms. Must exceed the delay. Includes the delay, size probe and any capture retry. |
 | `quality` | 85 | JPEG quality, 1–100. Try 75 for navigation or 90 for small text. |
 | `x`, `y` | 0 | Nonnegative pixel offsets from the content area's top left. Use capture mode to click inside the returned JPEG. |
@@ -275,6 +279,66 @@ the relevant fields of a shortcut result might look like this.
 Typing may still be in progress. Wait for it to finish and check what is already
 in the field before sending missing text. If the server explicitly reports
 that no input was sent, correct the arguments or baseline capture problem first.
+
+### `wait_for_screen`
+
+MCP v1.3.0 adds two ways to watch a region. Use **one action with a wait**
+when sending input. For example, call `press_keys` once to open a file dialog.
+
+```json
+{"keys":["ControlLeft","KeyO"],"observe":{"waitFor":"settled","timeoutMs":3000}}
+```
+
+Use the **read-only tool** `wait_for_screen` if input has already been sent
+or the screen is changing on its own. For example, watch a known status area.
+
+```json
+{"waitFor":"change","x":400,"y":300,"w":320,"h":180,"timeoutMs":5000}
+```
+
+| `waitFor` | In `observe` on `press_keys`, `click_mouse` or `type_text` | Standalone `wait_for_screen` |
+| --- | --- | --- |
+| `change` | First difference from a fresh **pre-input** frame, including a dialog already visible at key release | First difference from the initial frame of this call |
+| `settled` | Require a change first, then 200 ms without another detected change | Require 200 ms of stability. An already still screen qualifies. |
+
+The standalone tool requires `waitFor`. Both forms accept the same optional
+`x`, `y`, `w`, `h`, `quality` and `timeoutMs` as [`screenshot`](#screenshot).
+Omit coordinates for the whole content area. Prefer a known crop to avoid
+unrelated motion. Only the requested pixels count, even when the encoder
+pads the JPEG. A full-frame size probe can still be necessary.
+
+In an action, omit `observe.delayMs` and `detectChange` when using `waitFor`.
+The typing delay on `type_text` is independent. A failed baseline prevents
+input. The baseline and post-input wait each have a separate `timeoutMs`
+budget (1–30000 ms, default 2000 ms). Allow time for both plus dispatch
+on the client. A standalone wait includes its initial frame in one budget.
+
+Sampling starts as soon as the screenshot rate limit allows. Subsequent
+samples start at least 100 ms apart. Capture, comparison and rate-limit
+delays count toward the deadline. Each detected change restarts the quiet
+period. The detector can miss brief or low-contrast changes. A pause in an
+animation can look settled. Verify that the expected dialog is actually there.
+
+Read `structuredContent.wait` for the standalone tool or
+`structuredContent.observation.wait` for an action. For example, a delayed
+dialog might return these wait fields.
+
+```json
+{"condition":"settled","status":"met","changed":true,"samples":7,"elapsedMs":615}
+```
+
+- `met` means the visual condition was observed. `changed` records whether
+  any comparison found a change. `samples` excludes the pre-input frame.
+- `timed_out` returns the latest successful frame from the wait if available.
+  A timeout with `ok:true` on the image still means the condition was unmet.
+- `error` includes a reason in `wait.error`, for example a source change.
+  If the image's `ok` is false, use `screenshot` to inspect the current UI.
+
+Only the returned JPEG gets a clickable `captureId` and the usual screenshot
+metadata. No pre-input image is returned as a result. Input success or typing
+progress is separate. **Never repeat a shortcut, click or paste to recover a
+frame.** Use a standalone wait for continued motion or take a fresh screenshot.
+[Local synthetic results and measurement method](mcp-screen-wait.md)
 
 ### `type_text`
 
@@ -485,7 +549,7 @@ Result:
 ### `click_mouse`
 
 To click **a pixel in a returned JPEG**, copy `captureId` from a successful
-`screenshot` or action's `observation`. Use the original JPEG dimensions
+`screenshot`, `wait_for_screen` or action's `observation`. Use the original JPEG dimensions
 before any client resizing. For example, pixel (375, 323) in a 620 × 400
 crop starting at (0, 1700) corresponds to source pixel (375, 2023).
 
@@ -850,6 +914,7 @@ screenshot
 scroll_mouse
 type_text
 type_text_status
+wait_for_screen
 ```
 
 Capture a screenshot:

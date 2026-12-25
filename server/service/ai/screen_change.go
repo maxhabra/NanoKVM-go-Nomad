@@ -18,10 +18,14 @@ type screenBaseline struct {
 	jpeg  []byte
 }
 
+func (o *ObservationParams) needsBaseline() bool {
+	return o != nil && (o.DetectChange || o.WaitFor != "")
+}
+
 // Retain only the compressed baseline for this call. Neither capture runs
 // under the HID dispatch lock. Long typing time doesn't consume either budget.
 func beforeInput(ctx context.Context, limiter *toolRateLimiter, o *ObservationParams) (*screenBaseline, error) {
-	if o == nil || !o.DetectChange {
+	if !o.needsBaseline() {
 		return nil, nil
 	}
 	if err := checkRate(limiter, "screenshot"); err != nil {
@@ -34,6 +38,11 @@ func beforeInput(ctx context.Context, limiter *toolRateLimiter, o *ObservationPa
 	frame, data := takeScreenshot(ctx, input)
 	if !frame.OK || ctx.Err() != nil {
 		return nil, fmt.Errorf("cannot capture baseline: %s. No input was sent", frame.Message)
+	}
+	if o.WaitFor != "" {
+		if err := checkJPEG(data, frame.Width, frame.Height); err != nil {
+			return nil, fmt.Errorf("invalid baseline: %w. No input was sent", err)
+		}
 	}
 	return &screenBaseline{frame, data}, nil
 }

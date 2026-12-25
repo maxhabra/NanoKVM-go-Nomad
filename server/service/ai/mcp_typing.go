@@ -147,7 +147,7 @@ func (op *typingOperation) snapshot(cancel bool) TypingProgress {
 // The optional change-detection baseline may wait up to 30 seconds. Let an
 // explicit stop interrupt that wait without coupling HID dispatch to HTTP.
 func (op *typingOperation) captureBaseline(ctx context.Context, limiter *toolRateLimiter, o *ObservationParams) (*screenBaseline, error) {
-	if op == nil || o == nil || !o.DetectChange {
+	if op == nil || !o.needsBaseline() {
 		return beforeInput(ctx, limiter, o)
 	}
 	op.mu.Lock()

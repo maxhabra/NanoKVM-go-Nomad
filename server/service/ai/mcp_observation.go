@@ -17,8 +17,9 @@ const (
 
 type ObservationParams struct {
 	ScreenshotParams
-	DetectChange bool `json:"detectChange,omitempty" jsonschema:"Compare this region before and after input (default false). A failed baseline prevents input. Check change.error before change.detected. A change proves neither success nor stability."`
-	DelayMS      *int `json:"delayMs,omitempty" jsonschema:"Wait once after input release (default 150 ms, 0 for immediate capture). Try 300–500 ms if menus or dialogs are still opening."`
+	WaitFor      string `json:"waitFor,omitempty" jsonschema:"change returns the first difference from before input. settled requires change then 200 ms quiet. Replaces delayMs and detectChange. Check observation.wait.status and inspect the last JPEG even on timeout. Never repeat input to recover an image."`
+	DetectChange bool   `json:"detectChange,omitempty" jsonschema:"Compare this region before and after input (default false). A failed baseline prevents input. Check change.error before change.detected. A change proves neither success nor stability."`
+	DelayMS      *int   `json:"delayMs,omitempty" jsonschema:"Wait once after input release (default 150 ms, 0 for immediate capture). For variable delays use waitFor instead."`
 }
 
 // The SDK validates this schema before calling any input handler. Pointers
@@ -33,10 +34,11 @@ func actionSchema[T any](example T) *jsonschema.Schema {
 	observe.Type, observe.Types = "object", nil
 	observe.Description = "Success confirms dispatch only. Use {} for a fresh full JPEG or x/y/w/h in content pixels to verify a known region. If observation.ok is false or the UI is still changing, inspect with screenshot before retrying input."
 	configureScreenshotSchema(observe)
+	observe.Properties["waitFor"].Enum = waitConditions
 	delay := observe.Properties["delayMs"]
 	delay.Type, delay.Types = "integer", nil
 	delay.Minimum, delay.Maximum = new(0.0), new(float64(snapshotTimeoutMaxMS-1))
-	observe.Properties["timeoutMs"].Description = "Total after input (default 2000 ms) includes observe.delayMs and capture processing. Must exceed observe.delayMs. detectChange gets a separate equal budget for its baseline."
+	observe.Properties["timeoutMs"].Description = "Total after input (default 2000 ms) includes observe.delayMs and capture processing. Must exceed observe.delayMs. detectChange or waitFor gets a separate equal budget for its baseline."
 	return schema
 }
 
@@ -68,13 +70,16 @@ func configureScreenshotSchema(observe *jsonschema.Schema) {
 }
 
 func (o *ObservationParams) delayMS() int {
+	if o.WaitFor != "" {
+		return 0
+	}
 	if o.DelayMS == nil {
 		return defaultObservationDelayMS
 	}
 	return *o.DelayMS
 }
 
-func (o *ObservationParams) timeoutMS() int {
+func (o ScreenshotParams) timeoutMS() int {
 	if o.TimeoutMS == nil {
 		return defaultObservationTimeoutMS
 	}
@@ -85,6 +90,9 @@ func (o *ObservationParams) timeoutMS() int {
 func (o *ObservationParams) validate() error {
 	if o == nil {
 		return nil
+	}
+	if o.WaitFor != "" && (o.DelayMS != nil || o.DetectChange) {
+		return fmt.Errorf("observe.waitFor replaces delayMs and detectChange. No input was sent")
 	}
 	if o.delayMS() >= o.timeoutMS() {
 		return fmt.Errorf("observe.timeoutMs must exceed observe.delayMs. No input was sent")
@@ -126,6 +134,9 @@ func (o ScreenshotParams) aligned() ScreenshotParams {
 func observeAfterInput(ctx context.Context, limiter *toolRateLimiter, o *ObservationParams, baseline *screenBaseline) (*mcp.CallToolResult, *ScreenshotResult) {
 	if o == nil {
 		return nil, nil
+	}
+	if o.WaitFor != "" {
+		return waitForScreen(ctx, limiter, o.ScreenshotParams, o.WaitFor, baseline)
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(o.timeoutMS())*time.Millisecond)
 	defer cancel()
