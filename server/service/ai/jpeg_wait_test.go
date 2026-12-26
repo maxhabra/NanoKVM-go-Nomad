@@ -254,3 +254,30 @@ func TestWaitColorTail(t *testing.T) {
 		}
 	}
 }
+
+// Exercise both decoder slots, including failures after an early change
+// and partial initialization of the second decoder. Every failure must
+// leave the slot available for the next valid comparison.
+func TestWaitEveryTruncation(t *testing.T) {
+	if !acceleratedJPEG {
+		t.Skip("native decoder cleanup")
+	}
+	a, b := dialogJPEG(t, 0), dialogJPEG(t, 4)
+	frame := testFrame(320, 180)
+	base := screenBaseline{frame: frame, jpeg: a, validated: true}
+	for n := 1; n < len(b); n++ {
+		bad := screenBaseline{frame: frame, jpeg: b[:n]}
+		for _, pair := range []struct {
+			left  *screenBaseline
+			right []byte
+		}{{&base, bad.jpeg}, {&bad, a}, {&bad, bad.jpeg}} {
+			d := pair.left.compare(t.Context(), frame, pair.right, ScreenshotParams{}, true)
+			if d.Detected || d.Error == "" || bad.validated {
+				t.Fatalf("accepted %d of %d bytes", n, len(b))
+			}
+		}
+		if d := base.compare(t.Context(), frame, b, ScreenshotParams{}, true); !d.Detected || d.Error != "" {
+			t.Fatalf("failed recovery after %d bytes: %+v", n, d)
+		}
+	}
+}

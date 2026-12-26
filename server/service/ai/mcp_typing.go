@@ -212,9 +212,11 @@ func typingControlHandler(remote *Remote, limiter *toolRateLimiter, cancel bool)
 // A lost HTTP response does not cancel typing. A client can explicitly stop it
 // through another connection. Always release the router session before publishing
 // a terminal state, including on an interrupted key-down or a failed key-up.
-func (r *Remote) dispatchText(plan keyboardlayout.TextPlan, delay time.Duration, op *typingOperation) (TypingProgress, error) {
+func (r *Remote) dispatchText(ctx context.Context, plan keyboardlayout.TextPlan, delay time.Duration, op *typingOperation, fresh bool) (TypingProgress, error) {
 	if op == nil {
-		r.hidMu.Lock()
+		if err := r.lockInput(ctx, fresh); err != nil {
+			return TypingProgress{}, err
+		}
 	} else if !r.hidMu.TryLock() {
 		return op.finish("input_busy", false), nil
 	}

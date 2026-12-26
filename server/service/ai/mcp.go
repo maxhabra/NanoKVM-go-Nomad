@@ -14,7 +14,7 @@ import (
 )
 
 // Version the MCP tool surface independently of firmware and the MCP protocol.
-const mcpServerVersion = "v1.3.1"
+const mcpServerVersion = "v1.3.2"
 
 const mcpInstructions = `Control the remote computer via USB keyboard and mouse. Use screenshot for a live HDMI view when the target or focus is uncertain. Memory Fabric tools, when listed, read stored history and OCR that may be stale.
 Reuse a verified view and group predictable input while focus is stable. Skip observation for predictable intermediate actions. For navigation, dialogs or important edits, add observe to press_keys, click_mouse or type_text. Inspect the returned JPEG directly. If it verifies the task, stop. Crop only known regions. Use click_mouse in capture mode for pixels in that image.
@@ -324,7 +324,7 @@ func typeTextHandler(remote *Remote, limiter *toolRateLimiter) mcp.ToolHandlerFo
 			op.finish("baseline_failed", false)
 			return nil, TypeTextResult{}, err
 		}
-		progress, err := remote.dispatchText(plan, time.Duration(input.DelayMS)*time.Millisecond, op)
+		progress, err := remote.dispatchText(ctx, plan, time.Duration(input.DelayMS)*time.Millisecond, op, baseline != nil)
 		out := TypeTextResult{TypingProgress: progress}
 		if err != nil || out.Status == "interrupted" {
 			return nil, out, err
@@ -352,7 +352,7 @@ func pressKeysHandler(remote *Remote, limiter *toolRateLimiter) mcp.ToolHandlerF
 		if err != nil {
 			return nil, ActionResult{}, err
 		}
-		if err := remote.PressKeys(input.Keys, time.Duration(clampDelayMS(input.HoldMS, defaultHoldMS))*time.Millisecond); err != nil {
+		if err := remote.pressKeys(ctx, input.Keys, time.Duration(clampDelayMS(input.HoldMS, defaultHoldMS))*time.Millisecond, baseline != nil); err != nil {
 			return nil, ActionResult{}, err
 		}
 		result, observation := observeAfterInput(ctx, limiter, input.Observe, baseline)
@@ -454,7 +454,7 @@ func clickMouseHandler(remote *Remote, limiter *toolRateLimiter) mcp.ToolHandler
 				return nil, ActionResult{}, err
 			}
 		}
-		if err := remote.clickChecked(target, button, input.Clicks, defaultClickDelayMS*time.Millisecond, check); err != nil {
+		if err := remote.clickChecked(ctx, target, button, input.Clicks, defaultClickDelayMS*time.Millisecond, check, baseline != nil); err != nil {
 			return nil, ActionResult{}, err
 		}
 		result, observation := observeAfterInput(ctx, limiter, input.Observe, baseline)

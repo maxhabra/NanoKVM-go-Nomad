@@ -71,9 +71,13 @@ class Endpoint(http.server.BaseHTTPRequestHandler):
         elif method == "tools/list":
             result = {"tools": [{"name": n} for n in sorted(s.tools)]}
         else:
+            # Only calls admitted by the session reach the simulated device.
+            s.dispatched.append((name, msg["params"]["arguments"]))
             if s.failure:
                 reason, s.failure = s.failure, None
-                if reason == "lost":
+                if reason in ("lost", "lost-expired"):
+                    if reason == "lost-expired":
+                        s.generation += 1
                     self.close_connection = True
                     return
                 if reason == "wrong-id":
@@ -119,7 +123,7 @@ class BridgeTests(unittest.TestCase):
 
     def setUp(self):
         s = self.server
-        s.calls, s.deleted = [], []
+        s.calls, s.deleted, s.dispatched = [], [], []
         s.connections = s.generation = 0
         s.failure = None
         s.protocol = "2025-06-18"
@@ -181,6 +185,52 @@ class BridgeTests(unittest.TestCase):
         with self.assertRaisesRegex(bridge.BridgeError, "unavailable"):
             self.client.send(request())
         self.assertEqual(self.server.calls.count("screenshot"), 1)
+
+    def test_lost_read_then_404(self):
+        for name in ("screenshot", "type_text_status"):
+            with self.subTest(name=name):
+                self.server.failure = "lost-expired"
+                result = self.client.send(request(name))
+                self.assertTrue(result["result"]["ok"])
+                self.assertEqual(self.server.calls[-6:], [name, name, "initialize",
+                                 "notifications/initialized", "tools/list", name])
+                self.assertEqual(self.client.session, str(self.server.generation))
+
+    def test_lost_read_then_404_checks_refreshed_tools(self):
+        self.server.tools.clear()
+        self.server.failure = "lost-expired"
+        with self.assertRaisesRegex(bridge.BridgeError, "unavailable"):
+            self.client.send(request())
+        self.assertEqual(self.server.calls[-1], "tools/list")
+        self.assertEqual(self.server.dispatched, [("screenshot", {})])
+
+    def test_second_expiry_stops_recovery(self):
+        self.server.generation += 1
+        self.server.failure = 404
+        with self.assertRaisesRegex(bridge.BridgeError, "session expired"):
+            self.client.send(request())
+        self.assertEqual(self.server.calls[2:], ["screenshot", "initialize",
+                         "notifications/initialized", "tools/list", "screenshot"])
+
+    def test_lost_action_after_dispatch(self):
+        for name, args, read, query in (
+            ("click_mouse", {"button": "left"}, "screenshot", {}),
+            ("press_keys", {"keys": ["ControlLeft", "KeyO"]}, "screenshot", {}),
+            ("type_text", {"text": "test", "operationId": "op1"},
+             "type_text_status", {"operationId": "op1"}),
+        ):
+            with self.subTest(name=name):
+                action, inspect = request(name), request(read, 3)
+                action["params"]["arguments"] = args
+                inspect["params"]["arguments"] = query
+                self.server.dispatched.clear()
+                self.server.failure = "lost-expired"
+                with self.assertRaisesRegex(bridge.BridgeError, "not replayed.*status.*screenshot"):
+                    self.client.send(action)
+                self.assertEqual(self.server.dispatched, [(name, args)])
+                self.assertTrue(self.client.send(inspect)["result"]["ok"])
+                self.assertEqual(self.server.dispatched, [(name, args), (read, query)])
+                self.assertEqual(self.server.calls.count(name), 1)
 
     def test_negotiation_change_fails_closed(self):
         self.server.protocol = "different"

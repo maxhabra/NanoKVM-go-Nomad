@@ -12,7 +12,7 @@ type ScreenChange struct {
 	Detected          bool    `json:"detected"`
 	ChangedPixelRatio float64 `json:"changedPixelRatio"`
 	Error             string  `json:"error,omitempty"`
-	invalidJPEG       bool
+	geometryChanged   bool
 }
 
 type screenBaseline struct {
@@ -43,20 +43,32 @@ func beforeInput(ctx context.Context, limiter *toolRateLimiter, o *ObservationPa
 		return nil, fmt.Errorf("cannot capture baseline: %s. No input was sent", frame.Message)
 	}
 	if o.WaitFor != "" {
-		// Validate the entire JPEG before HID dispatch. A valid header alone
-		// does not rule out a truncated baseline. Release the slot before HID.
-		select {
-		case cropSlot <- struct{}{}:
-			defer func() { <-cropSlot }()
-		default:
-			return nil, fmt.Errorf("baseline comparison busy. No input was sent")
-		}
-		_, err := waitDifference(ctx, data, data, frame.Width, frame.Height, image.Rect(0, 0, frame.Width, frame.Height), true, false)
-		if err != nil {
+		if err := validateWaitFrame(ctx, frame, data); err != nil {
 			return nil, fmt.Errorf("invalid baseline: %w. No input was sent", err)
 		}
 	}
 	return &screenBaseline{frame: frame, jpeg: data, validated: o.WaitFor != ""}, nil
+}
+
+// The first sample may be the only frame available on timeout. Validate it
+// within the original budget, including the entropy stream after the header.
+func validateWaitFrame(ctx context.Context, frame ScreenshotResult, data []byte) error {
+	select {
+	case cropSlot <- struct{}{}:
+		defer func() { <-cropSlot }()
+	default:
+		return fmt.Errorf("comparison busy")
+	}
+	rect := image.Rect(0, 0, frame.Width, frame.Height)
+	_, err := waitDifference(ctx, data, data, frame.Width, frame.Height, rect, true, false)
+	if err != nil {
+		return err
+	}
+	// A timer callback may not have run yet when the decoder returns.
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return context.DeadlineExceeded
+	}
+	return ctx.Err()
 }
 
 func (b *screenBaseline) compare(ctx context.Context, after ScreenshotResult, data []byte, requested ScreenshotParams, waitOnly bool) *ScreenChange {
@@ -64,7 +76,7 @@ func (b *screenBaseline) compare(ctx context.Context, after ScreenshotResult, da
 	if a.Capture == nil || after.Capture == nil || a.Content == nil || after.Content == nil ||
 		a.SessionID != after.SessionID || a.SourceWidth != after.SourceWidth || a.SourceHeight != after.SourceHeight ||
 		a.Width != after.Width || a.Height != after.Height || *a.Capture != *after.Capture || *a.Content != *after.Content {
-		return &ScreenChange{Error: "geometry or capture session changed"}
+		return &ScreenChange{Error: "geometry or capture session changed", geometryChanged: true}
 	}
 	// Exclude pixels added for minimum size or alignment.
 	region := image.Rect(0, 0, a.Width, a.Height)
@@ -93,7 +105,7 @@ func (b *screenBaseline) compare(ctx context.Context, after ScreenshotResult, da
 	if waitOnly {
 		detected, err := waitDifference(ctx, b.jpeg, data, a.Width, a.Height, region, equal, b.validated)
 		if err != nil {
-			return &ScreenChange{Error: err.Error(), invalidJPEG: true}
+			return &ScreenChange{Error: err.Error()}
 		}
 		b.validated = true
 		return &ScreenChange{Detected: detected}

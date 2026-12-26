@@ -156,7 +156,13 @@ func (router *Router) Route(data []byte) error {
 }
 
 func (router *Router) RouteVirtualKeyboardSession(session uint64, report []byte) error {
-	return router.routeAdaptedSession(SessionID(session), SourceVirtualKeyboard, report, 0, 0, nil)
+	return router.RouteCheckedKeyboard(session, report, nil)
+}
+
+// RouteCheckedKeyboard checks cancellation under the same dispatch lock as
+// RouteCheckedPointer. Callers must still release a previously sent key.
+func (router *Router) RouteCheckedKeyboard(session uint64, report []byte, check func() error) error {
+	return router.routeAdaptedSession(SessionID(session), SourceVirtualKeyboard, report, 0, 0, check)
 }
 
 func (router *Router) RouteVirtualPointerSession(session uint64, report []byte) error {

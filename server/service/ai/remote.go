@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"time"
@@ -42,16 +43,37 @@ func (r *Remote) planText(text string) (keyboardlayout.TextPlan, error) {
 	return layout.Plan(text)
 }
 
+// A capture or pre-input baseline can go stale behind another HID action.
+// Preserve serialization for ordinary input, but never queue a visual target.
+func (r *Remote) lockInput(ctx context.Context, fresh bool) error {
+	if !fresh {
+		r.hidMu.Lock()
+	} else if !r.hidMu.TryLock() {
+		return fmt.Errorf("input busy. No input was sent. Wait for input to finish and take a fresh screenshot")
+	}
+	if err := ctx.Err(); err != nil {
+		r.hidMu.Unlock()
+		return fmt.Errorf("%w. No input was sent", err)
+	}
+	return nil
+}
+
 func (r *Remote) PressKeys(keys []string, hold time.Duration) error {
+	return r.pressKeys(context.Background(), keys, hold, false)
+}
+
+func (r *Remote) pressKeys(ctx context.Context, keys []string, hold time.Duration, fresh bool) error {
 	report, err := buildKeyComboReport(keys)
 	if err != nil {
 		return err
 	}
-	r.hidMu.Lock()
+	if err := r.lockInput(ctx, fresh); err != nil {
+		return err
+	}
 	defer r.hidMu.Unlock()
 	defer r.releaseInput()
 
-	if err := r.router.RouteVirtualKeyboardSession(aiSession, report); err != nil {
+	if err := r.router.RouteCheckedKeyboard(aiSession, report, ctx.Err); err != nil {
 		return err
 	}
 	time.Sleep(hold)
@@ -120,20 +142,16 @@ func (r *Remote) currentPointer() (*[4]byte, func() error, error) {
 }
 
 func (r *Remote) click(target *[4]byte, button string, count int, delay time.Duration) error {
-	return r.clickChecked(target, button, count, delay, nil)
+	return r.clickChecked(context.Background(), target, button, count, delay, nil, false)
 }
 
-func (r *Remote) clickChecked(target *[4]byte, button string, count int, delay time.Duration, check func() error) error {
+func (r *Remote) clickChecked(ctx context.Context, target *[4]byte, button string, count int, delay time.Duration, check func() error, fresh bool) error {
 	bit, err := mouseButtonBit(button)
 	if err != nil {
 		return err
 	}
-	// A capture click has already checked the video session outside the HID
-	// lock. Never queue that result behind a paste or other input.
-	if check == nil {
-		r.hidMu.Lock()
-	} else if !r.hidMu.TryLock() {
-		return fmt.Errorf("input busy. No input was sent. Wait for input to finish and take a fresh screenshot")
+	if err := r.lockInput(ctx, fresh || check != nil); err != nil {
+		return err
 	}
 	defer r.hidMu.Unlock()
 
@@ -145,6 +163,15 @@ func (r *Remote) clickChecked(target *[4]byte, button string, count int, delay t
 		return err
 	}
 	defer r.releaseInput()
+	// Gate each press under the router lock. Always send its release.
+	beforePress := func() error {
+		if check != nil {
+			if err := check(); err != nil {
+				return err
+			}
+		}
+		return ctx.Err()
+	}
 	down := buildPointerReport(target, bit, 0)
 	up := buildPointerReport(target, 0, 0)
 	count = clampInt(count, 1, 5)
@@ -152,7 +179,7 @@ func (r *Remote) clickChecked(target *[4]byte, button string, count int, delay t
 		if i > 0 {
 			time.Sleep(delay)
 		}
-		if err := r.router.RouteCheckedPointer(aiSession, down, check); err != nil {
+		if err := r.router.RouteCheckedPointer(aiSession, down, beforePress); err != nil {
 			return err
 		}
 		time.Sleep(delay)

@@ -24,7 +24,7 @@ type ScreenWaitResult struct {
 	Condition string `json:"condition"`
 	Status    string `json:"status" jsonschema:"met, timed_out or error. A returned JPEG alone does not mean the condition was met."`
 	Changed   bool   `json:"changed" jsonschema:"At least one change was observed during this wait."`
-	Samples   int    `json:"samples" jsonschema:"Successful frames during the wait, excluding any pre-input baseline."`
+	Samples   int    `json:"samples" jsonschema:"Validated frames during the wait, excluding any pre-input baseline."`
 	ElapsedMS int64  `json:"elapsedMs"`
 	Error     string `json:"error,omitempty"`
 }
@@ -88,29 +88,51 @@ func waitForScreen(ctx context.Context, limiter *toolRateLimiter, input Screensh
 			if ctx.Err() != nil || frame.RetCode == -13 {
 				break
 			}
-			last, jpeg = frame, nil
+			last, jpeg = ScreenshotResult{RetCode: frame.RetCode, Message: frame.Message}, nil
 			wait.Status, wait.Error = "error", frame.Message
 			break
 		}
-		last, jpeg = frame, data
-		wait.Samples++
 		now = time.Now()
-		if baseline == nil {
-			baseline = &screenBaseline{frame: frame, jpeg: data}
-			quietSince = now
-			continue
+		if !now.Before(deadline) {
+			break
 		}
-		change := baseline.compare(ctx, frame, data, input, true)
+		// Keep the previous verified sample until this one passes. Never
+		// publish a partially decoded frame when cancellation wins the race.
+		var change ScreenChange
+		if baseline != nil {
+			change = *baseline.compare(ctx, frame, data, input, true)
+		}
+		if change.geometryChanged {
+			// The old view is no longer a trustworthy fallback.
+			last, jpeg = ScreenshotResult{}, nil
+		}
+		// Neither a first sample nor a geometry mismatch ran the decoder.
+		// A valid new view is still useful for inspecting a source change.
+		verified := change.Error == ""
+		if baseline == nil || change.geometryChanged {
+			err := validateWaitFrame(ctx, frame, data)
+			verified = err == nil
+			if err != nil {
+				change.Error = err.Error()
+			}
+		}
 		if ctx.Err() != nil || !time.Now().Before(deadline) {
 			break
 		}
+		if verified {
+			last, jpeg = frame, data
+			wait.Samples++
+		} else {
+			last, jpeg = ScreenshotResult{Message: change.Error}, nil
+		}
 		if change.Error != "" {
 			wait.Status, wait.Error = "error", change.Error
-			if change.invalidJPEG {
-				// A corrupt sample must never produce a clickable capture ID.
-				last, jpeg = ScreenshotResult{Message: change.Error}, nil
-			}
 			break
+		}
+		if baseline == nil {
+			baseline = &screenBaseline{frame: frame, jpeg: data, validated: true}
+			quietSince = now
+			continue
 		}
 		if change.Detected {
 			wait.Changed = true

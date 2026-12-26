@@ -99,9 +99,12 @@ static int scan_wait(struct wait_decoder d[2], unsigned char *a, size_t na,
         while (in->output_scanline + 1 < in->output_height) {
             if (__atomic_load_n(cancelled, __ATOMIC_RELAXED)) return -1;
             JDIMENSION n = in->output_height - in->output_scanline - 1;
-            if (n > 256) n = 256;
+            // Bound cancellation latency on a slow 4K decoder. Keep the
+            // batch aligned to complete 4:2:0 MCU rows.
+            if (n > 64) n = 64;
             if (jpeg_skip_scanlines(in, n) != n) return -1;
         }
+        if (__atomic_load_n(cancelled, __ATOMIC_RELAXED)) return -1;
         if (in->output_scanline < in->output_height &&
             jpeg_read_scanlines(in, &d[j].row, 1) != 1) return -1;
         if (!jpeg_finish_decompress(in) || d[j].error.base.num_warnings) return -1;
@@ -111,6 +114,8 @@ static int scan_wait(struct wait_decoder d[2], unsigned char *a, size_t na,
 
 int wait_jpeg_diff(unsigned char *a, size_t na, unsigned char *b, size_t nb,
                    int w, int h, int x, int y, int rw, int rh, int anchor_validated, uint32_t *cancelled) {
+    if (!a || !na || (b && !nb) || !cancelled ||
+        __atomic_load_n(cancelled, __ATOMIC_RELAXED)) return -1;
     if (w <= 0 || h <= 0 || (int64_t)w*h > 4096*2160 || x < 0 || y < 0 ||
         rw <= 0 || rh <= 0 || x > w-rw || y > h-rh) return -1;
     // The decoder state must outlive the frame containing setjmp, and

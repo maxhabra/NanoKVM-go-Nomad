@@ -8,7 +8,7 @@ import (
 
 // Compare full color frames where byte equality fails and the detector
 // must scan almost every row. A JPEG comment changes no decoded pixels.
-func BenchmarkWaitColor4K(b *testing.B) {
+func waitColor4K(b testing.TB) (a, same, late []byte) {
 	src := image.NewYCbCr(image.Rect(0, 0, 3840, 2160), image.YCbCrSubsampleRatio420)
 	for i := range src.Y {
 		src.Y[i] = byte(64 + 96*((i/3840/48+i%3840/64)%2))
@@ -16,14 +16,18 @@ func BenchmarkWaitColor4K(b *testing.B) {
 	for i := range src.Cb {
 		src.Cb[i], src.Cr[i] = 96, 144
 	}
-	a := waitJPEG(b, src)
-	same := bytes.Join([][]byte{a[:2], {0xff, 0xfe, 0, 3, 'x'}, a[2:]}, nil)
+	a = waitJPEG(b, src)
+	same = bytes.Join([][]byte{a[:2], {0xff, 0xfe, 0, 3, 'x'}, a[2:]}, nil)
 	for y := 2144; y < 2160; y++ {
 		for x := 3824; x < 3840; x++ {
 			src.Y[src.YOffset(x, y)] = 240
 		}
 	}
-	late := waitJPEG(b, src)
+	return a, same, waitJPEG(b, src)
+}
+
+func BenchmarkWaitColor4K(b *testing.B) {
+	a, same, late := waitColor4K(b)
 	frame := testFrame(3840, 2160)
 	for _, tc := range []struct {
 		name    string

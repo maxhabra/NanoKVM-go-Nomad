@@ -157,6 +157,16 @@ class Client:
             self.session = self.protocol = self.initialization = None
             raise BridgeError("MCP session recovery failed. Reconnect and inspect before retrying input.") from None
 
+    def _exchange_with_reconnect(self, message):
+        try:
+            return self.exchange(message)
+        except ssl.SSLError:
+            raise
+        except (ConnectionError, http.client.IncompleteRead):
+            if not safe_read(message, expired=False):
+                raise BridgeError("MCP reply lost. Request not replayed. Check typing status or screenshot first.")
+        return self.exchange(message)
+
     def send(self, message):
         if message.get("method") == "initialize":
             self.close()
@@ -164,20 +174,20 @@ class Client:
         if not self.initialization:
             raise BridgeError("Initialize this MCP client first.")
         try:
-            return self.exchange(message)
+            # A reconnect may be the first time we learn the session expired.
+            return self._exchange_with_reconnect(message)
         except SessionExpired:
             self.recover()
             if not safe_read(message, expired=True):
                 raise BridgeError("MCP session refreshed. Request not replayed. Check typing status or screenshot first.")
             if message["method"] == "tools/call" and message["params"]["name"] not in self.tools:
                 raise BridgeError("Tool unavailable after refresh. Call tools/list.")
-        except ssl.SSLError:
-            raise
-        except (ConnectionError, http.client.IncompleteRead):
-            if not safe_read(message, expired=False):
-                raise BridgeError("MCP reply lost. Request not replayed. Check typing status or screenshot first.")
-        # One retry at most. Reconnects always check the certificate again.
-        return self.exchange(message)
+        # The 404 rejected the call before dispatch. Only one refresh, even
+        # if the new session expires or disconnects immediately.
+        try:
+            return self.exchange(message)
+        except SessionExpired:
+            raise BridgeError("Refreshed MCP session expired. Reconnect the client.") from None
 
     def close(self):
         try:
