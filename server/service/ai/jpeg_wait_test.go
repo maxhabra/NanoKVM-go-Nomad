@@ -209,3 +209,47 @@ func TestWaitBadSampleAfterInput(t *testing.T) {
 		t.Fatal(frame)
 	}
 }
+
+func TestWait4KTruncatedTail(t *testing.T) {
+	a, changed := wait4K(t)
+	frame := testFrame(3840, 2160)
+	for _, cut := range []int{1, 1024, len(changed) / 2, len(changed) * 3 / 4} {
+		bad := changed[:len(changed)-cut]
+		for _, left := range [][]byte{a, bad} {
+			base := screenBaseline{frame: frame, jpeg: left}
+			d := base.compare(t.Context(), frame, bad, ScreenshotParams{}, true)
+			if d.Error == "" || base.validated {
+				t.Fatalf("accepted incomplete frame missing %d bytes", cut)
+			}
+		}
+	}
+}
+
+// Exercise the RGB upsampler's context rows across skip boundaries.
+func TestWaitColorTail(t *testing.T) {
+	for _, h := range []int{255, 256, 257, 511, 512, 513, 1080} {
+		src := image.NewYCbCr(image.Rect(0, 0, 321, h), image.YCbCrSubsampleRatio420)
+		a := waitJPEG(t, src)
+		for i := range src.Y {
+			src.Y[i] = byte(i)
+		}
+		b := waitJPEG(t, src)
+		frame := testFrame(321, h)
+		for _, left := range [][]byte{a, b} {
+			for _, cut := range []int{0, 60, len(b) / 2} {
+				base := screenBaseline{frame: frame, jpeg: left}
+				if cut != 0 && bytes.Equal(left, b) {
+					base.jpeg = b[:len(b)-cut]
+				}
+				d := base.compare(t.Context(), frame, b[:len(b)-cut], ScreenshotParams{}, true)
+				if cut == 0 {
+					if d.Error != "" || d.Detected == bytes.Equal(left, b) || !base.validated {
+						t.Fatalf("height %d: %+v", h, d)
+					}
+				} else if d.Error == "" || base.validated {
+					t.Fatalf("height %d: accepted truncated data", h)
+				}
+			}
+		}
+	}
+}

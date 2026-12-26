@@ -58,13 +58,12 @@ static int scan_wait(struct wait_decoder d[2], unsigned char *a, size_t na,
     unsigned char *tiles = (*d[0].input.mem->alloc_small)((j_common_ptr)&d[0].input, JPOOL_IMAGE, 2*cols);
     memset(tiles, 0, 2*cols);
     int changed = 0;
-    for (int row = 0; row < h; ++row) {
+    for (int row = 0; b && !changed && row < y+rh; ++row) {
         if ((row % 16) == 0 && __atomic_load_n(cancelled, __ATOMIC_RELAXED)) return -1;
-        for (int j = 0; j < (b ? 2 : 1); ++j) {
+        for (int j = 0; j < 2; ++j) {
             if (jpeg_read_scanlines(&d[j].input, &d[j].row, 1) != 1) return -1;
         }
-        // Always finish decoding. Only pixel counting can stop early.
-        if (!b || changed || row < y || row >= y+rh) continue;
+        if (row < y) continue;
         int dy = row-y;
         unsigned char *current = tiles + ((dy/8)%2)*cols;
         unsigned char *above = tiles + (1-(dy/8)%2)*cols;
@@ -89,7 +88,19 @@ static int scan_wait(struct wait_decoder d[2], unsigned char *a, size_t na,
         }
     }
     for (int j = 0; j < (b ? 2 : 1); ++j) {
-        if (!jpeg_finish_decompress(&d[j].input) || d[j].error.base.num_warnings) return -1;
+        // We still need to validate the entropy data in every remaining
+        // MCU. Skipping to the very end can bypass that work in libjpeg.
+        // Leave the last scanline for a real read, even for equality.
+        struct jpeg_decompress_struct *in = &d[j].input;
+        while (in->output_scanline + 1 < in->output_height) {
+            if (__atomic_load_n(cancelled, __ATOMIC_RELAXED)) return -1;
+            JDIMENSION n = in->output_height - in->output_scanline - 1;
+            if (n > 256) n = 256;
+            if (jpeg_skip_scanlines(in, n) != n) return -1;
+        }
+        if (in->output_scanline < in->output_height &&
+            jpeg_read_scanlines(in, &d[j].row, 1) != 1) return -1;
+        if (!jpeg_finish_decompress(in) || d[j].error.base.num_warnings) return -1;
     }
     return changed;
 }
