@@ -1,5 +1,7 @@
 # P1.5 screen waits · local synthetic results
 
+See the [v1.3.1 retest](mcp-screen-wait-optimized.md) for the optimized path.
+
 On 2026-12-25, [issue #23](https://github.com/maxhabra/NanoKVM-go-Nomad/issues/23)
 was tested on `nomad/build-3` at `0439852` plus the local MCP v1.3.0 changes.
 The tested Git tree for `server/` is `1007286f2f73954c46fd7cc527a263457742d166`.

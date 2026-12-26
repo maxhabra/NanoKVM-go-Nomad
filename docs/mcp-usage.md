@@ -97,6 +97,29 @@ If the client lets you configure custom headers, add:
 
 Nomad supports Streamable HTTP only. Clients that require stdio need a bridge.
 
+### Optional Python stdio bridge
+
+[`bridge.py`](../support/tools/mcp/bridge.py) adapts a serial stdio client
+to the device's HTTPS endpoint. Run one process per client. Set
+`NANOKVM_MCP_URL` to the HTTPS URL above and `NANOKVM_MCP_DIR` to a private
+directory outside Git. Supply the bearer token in `mcp-token`, the exact
+trusted leaf certificate in `device.pem` and the issuing CA in
+`local-ca/ca.pem`. Verify the certificates independently before provisioning.
+Keep the directory accessible only to the client account. Launch with
+`python3 support/tools/mcp/bridge.py` from the repository root.
+
+The adapter reuses a connection and verifies the CA, hostname and leaf
+certificate on every new connection. It expects NanoKVM's finite POST
+responses. On a session HTTP 404 it negotiates again and refreshes the
+tool list. It can retry a known read once, including a wait rejected
+before execution. If a connection breaks with the outcome unknown, only
+selected reads can retry. An interrupted wait loses its initial frame.
+
+**The adapter never retries input.** Inspect the screen and check
+`type_text_status` for pending typing. Get a fresh capture before clicking.
+If negotiation changes or recovery fails, reconnect the client. Updating
+the device alone does not change a separately installed bridge.
+
 ## Tool discovery and client refresh
 
 Nomad sends operating guidance with `initialize`. Each tool also carries its
@@ -107,7 +130,7 @@ independently of the device firmware and negotiated MCP protocol.
 After upgrading, disconnect and reconnect the MCP client. Restart any bridge
 that caches tool definitions, refresh the tool list and start a new chat if
 the old descriptions persist. Check the [handshake](#curl-smoke-test) for
-`serverInfo.name` of `nanokvm-remote-control`, version `v1.3.0` for this revision,
+`serverInfo.name` of `nanokvm-remote-control`, version `v1.3.1` for this revision,
 and `instructions`. Look for `observe` in the descriptions and input schemas of
 all three input actions below. Look for `wait_for_screen` and `observe.waitFor`.
 Check for `operationId`, `type_text_status` and
@@ -338,7 +361,8 @@ Only the returned JPEG gets a clickable `captureId` and the usual screenshot
 metadata. No pre-input image is returned as a result. Input success or typing
 progress is separate. **Never repeat a shortcut, click or paste to recover a
 frame.** Use a standalone wait for continued motion or take a fresh screenshot.
-[Local synthetic results and measurement method](mcp-screen-wait.md)
+[Initial measurements](mcp-screen-wait.md) ·
+[4K performance and recovery tests](mcp-screen-wait-optimized.md)
 
 ### `type_text`
 
