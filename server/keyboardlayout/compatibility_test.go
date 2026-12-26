@@ -80,3 +80,44 @@ func TestCompatibilityDefaultsAndPersistence(t *testing.T) {
 		check("fr-CA", value == "true")
 	}
 }
+
+func TestPreviewMatchesWholePlan(t *testing.T) {
+	for id, layout := range layouts {
+		for _, compatible := range []bool{false, true} {
+			layout.CompatiblePunctuation = compatible
+			for _, text := range []string{"", "a\r\n\tb", "C’est déjà l’été… 🙂🙂", "A“”–’…’", "’", "…", "é", "áŐč", "文", strings.Repeat("…", 1024)} {
+				d := layout.Preview(text)
+				plan, err := layout.Plan(text)
+				if (err != nil) != (len(d.Unsupported) > 0) {
+					t.Fatalf("%s %t %q: %+v, %v", id, compatible, text, d, err)
+				}
+				if err != nil {
+					if !reflect.DeepEqual(plan, TextPlan{}) || !strings.Contains(err.Error(), strings.Join(d.Unsupported, ", ")) {
+						t.Fatalf("rejected plan: %s %+v %v", id, plan, err)
+					}
+					continue
+				}
+				count := 0
+				expanded := text
+				for _, s := range d.Substitutions {
+					if !compatible || strings.Count(text, s.From) != s.Count {
+						t.Fatalf("bad substitution: %s %+v", id, s)
+					}
+					count += s.Count
+					expanded = strings.ReplaceAll(expanded, s.From, s.To)
+				}
+				strict := layout
+				strict.CompatiblePunctuation = false
+				strokes, err := strict.Encode(expanded)
+				if err != nil || !reflect.DeepEqual(strokes, plan.Strokes) || count != plan.ReplacedCount || len(plan.StrokeEnds) != len([]rune(text)) {
+					t.Fatalf("preview mismatch: %s %t %q %+v", id, compatible, text, d)
+				}
+			}
+		}
+	}
+	layout := layouts["ru-RU"]
+	layout.CompatiblePunctuation = true
+	if d := layout.Preview("Я’"); len(d.Substitutions) != 0 || !reflect.DeepEqual(d.Unsupported, []string{"U+2019"}) {
+		t.Fatalf("untypable substitute: %+v", d)
+	}
+}

@@ -53,8 +53,7 @@ func (router *Router) routeAdaptedSession(
 	if adaptErr != nil {
 		router.received.Add(1)
 		router.lastActive.Store(now)
-		router.decodeRejected.Add(1)
-		router.reject(adaptErr)
+		router.rejectDecode(adaptErr)
 		record.Stage = stage + "-error"
 		if stage == "legacy-adapted" {
 			record.Stage = "legacy-adapt-error"

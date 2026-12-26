@@ -135,10 +135,39 @@ func (l Layout) Encode(text string) ([]Stroke, error) {
 	return plan.Strokes, err
 }
 
+type Substitution struct {
+	From  string `json:"from"`
+	To    string `json:"to"`
+	Count int    `json:"count"`
+}
+
+type Diagnostics struct {
+	Substitutions []Substitution `json:"substitutions"`
+	Unsupported   []string       `json:"unsupported"`
+}
+
+// Preview uses the same full-message scan as Plan, without exposing any strokes.
+func (l Layout) Preview(text string) Diagnostics {
+	_, diagnostics := l.plan(text, true)
+	return diagnostics
+}
+
 // Plan validates the entire string before the caller sends any keyboard reports.
 func (l Layout) Plan(text string) (TextPlan, error) {
+	plan, d := l.plan(text, false)
+	if len(d.Unsupported) == 0 {
+		return plan, nil
+	}
+	codes := strings.Join(d.Unsupported, ", ")
+	if l.ID == microsoftPinyin {
+		return TextPlan{}, fmt.Errorf("Microsoft Pinyin V-mode cannot type %s with this profile", codes)
+	}
+	return TextPlan{}, fmt.Errorf("keyboard layout %s cannot type %s", l.ID, codes)
+}
+
+func (l Layout) plan(text string, preview bool) (TextPlan, Diagnostics) {
 	var plan TextPlan
-	var unsupported []string
+	d := Diagnostics{Substitutions: []Substitution{}, Unsupported: []string{}}
 	seen := make(map[rune]bool)
 	for i, char := range text {
 		if char == '\r' && i+1 < len(text) && text[i+1] == '\n' {
@@ -148,25 +177,35 @@ func (l Layout) Plan(text string) (TextPlan, error) {
 			if !l.CompatiblePunctuation || !l.appendReplacement(&plan, char) {
 				if !seen[char] {
 					seen[char] = true
-					unsupported = append(unsupported, fmt.Sprintf("%U", char))
+					d.Unsupported = append(d.Unsupported, fmt.Sprintf("%U", char))
 				}
 				continue
 			}
 			plan.ReplacedCount++
+			if preview {
+				d.addSubstitution(char)
+			}
 		}
 		if char == '\n' && i > 0 && text[i-1] == '\r' {
 			plan.StrokeEnds = append(plan.StrokeEnds, len(plan.Strokes))
 		}
 		plan.StrokeEnds = append(plan.StrokeEnds, len(plan.Strokes))
 	}
-	if len(unsupported) != 0 {
-		codes := strings.Join(unsupported, ", ")
-		if l.ID == microsoftPinyin {
-			return TextPlan{}, fmt.Errorf("Microsoft Pinyin V-mode cannot type %s with this profile", codes)
-		}
-		return TextPlan{}, fmt.Errorf("keyboard layout %s cannot type %s", l.ID, codes)
+	if len(d.Unsupported) != 0 {
+		return TextPlan{}, d
 	}
-	return plan, nil
+	return plan, d
+}
+
+// Only the small, fixed punctuation table can contribute entries.
+func (d *Diagnostics) addSubstitution(char rune) {
+	for i := range d.Substitutions {
+		if d.Substitutions[i].From == string(char) {
+			d.Substitutions[i].Count++
+			return
+		}
+	}
+	d.Substitutions = append(d.Substitutions, Substitution{From: string(char), To: compatiblePunctuation[char], Count: 1})
 }
 
 func (l Layout) appendReplacement(plan *TextPlan, char rune) bool {

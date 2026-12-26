@@ -27,6 +27,8 @@ func TestMCPOnlyDeliveredInputResetsIdleTime(t *testing.T) {
 		input   bool
 		wantErr bool
 	}{
+		{"input_status", map[string]any{}, false, false},
+		{"preflight_text", map[string]any{"text": "a…"}, false, false},
 		{"media_session_help", map[string]any{}, false, false},
 		{"click_mouse", map[string]any{"button": "left", "x": 0, "y": 0}, false, true},
 		{"move_mouse", map[string]any{"mode": "relative", "deltaX": 2}, true, false},

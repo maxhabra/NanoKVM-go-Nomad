@@ -18,8 +18,9 @@ import bridge
 
 
 def request(name="screenshot", ident=2):
+    args = {"text": "C’est déjà l’été… 🙂"} if name == "preflight_text" else {}
     return {"jsonrpc": "2.0", "id": ident, "method": "tools/call",
-            "params": {"name": name, "arguments": {}}}
+            "params": {"name": name, "arguments": args}}
 
 
 INIT = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
@@ -127,7 +128,7 @@ class BridgeTests(unittest.TestCase):
         s.connections = s.generation = 0
         s.failure = None
         s.protocol = "2025-06-18"
-        s.tools = {"screenshot", "type_text_status", "wait_for_screen"}
+        s.tools = {"screenshot", "input_status", "preflight_text", "type_text_status", "wait_for_screen"}
         self.client = bridge.Client(self.url, self.root)
         self.addCleanup(self.client.close)
         self.client.send(INIT)
@@ -153,7 +154,7 @@ class BridgeTests(unittest.TestCase):
             bridge.Client(self.url.replace("https", "http"), self.root)
 
     def test_404_recovers_and_lists(self):
-        for name in ("screenshot", "wait_for_screen", "type_text_status"):
+        for name in ("screenshot", "wait_for_screen", "input_status", "preflight_text", "type_text_status"):
             self.server.generation += 1
             result = self.client.send(request(name))
             self.assertTrue(result["result"]["ok"])
@@ -187,11 +188,13 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.server.calls.count("screenshot"), 1)
 
     def test_lost_read_then_404(self):
-        for name in ("screenshot", "type_text_status"):
+        for name in ("screenshot", "input_status", "preflight_text", "type_text_status"):
             with self.subTest(name=name):
                 self.server.failure = "lost-expired"
                 result = self.client.send(request(name))
                 self.assertTrue(result["result"]["ok"])
+                self.assertEqual(self.server.dispatched[-2:],
+                                 [(name, request(name)["params"]["arguments"])] * 2)
                 self.assertEqual(self.server.calls[-6:], [name, name, "initialize",
                                  "notifications/initialized", "tools/list", name])
                 self.assertEqual(self.client.session, str(self.server.generation))

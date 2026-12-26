@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"NanoKVM-Server/service/hid"
 	"NanoKVM-Server/service/inputrouter"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -43,6 +44,9 @@ func (w *typingOutput) WriteKeyboardReport(report []byte) error {
 func typingSession(t *testing.T, output *typingOutput) (*Remote, func() *mcp.ClientSession) {
 	t.Helper()
 	remote := &Remote{router: inputrouter.New(output, nil), keyboardLayoutPath: filepath.Join(t.TempDir(), "layout")}
+	remote.mouseState = func() (hid.PointerModeStatus, [4]byte, bool) {
+		return hid.PointerModeStatus{Mode: hid.PointerModeAbsolute}, [4]byte{}, false
+	}
 	server := newMCPServer()
 	registerTools(server, remote, nil)
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
@@ -102,6 +106,13 @@ func TestTypingReconnect(t *testing.T) {
 				t.Fatal("dispatch did not start")
 			}
 			drop()
+			// The writer holds both input locks. Reads must still finish and
+			// leave the running paste and its partly dispatched stroke alone.
+			readDiagnostic[InputStatusResult](t, second, "input_status", "{}")
+			readDiagnostic[PreflightTextResult](t, second, "preflight_text", `{"text":"secret-sample…🙂"}`)
+			if out.attempts != 3 {
+				t.Fatal("diagnostic sent a report")
+			}
 			for _, tc := range [][2]string{{"type_text_status", id}, {"type_text", body}} {
 				s := typingCall(t, second, tc[0], tc[1], false)
 				if s.Typed != 1 || s.Status != "running" || s.Total != 13 || s.OperationID != "op-1" {

@@ -12,7 +12,7 @@ import urllib.parse
 
 # Do not use remote annotations to decide whether to repeat a request.
 READS = frozenset({
-    "screenshot", "type_text_status", "media_session_help", "media_session_status",
+    "screenshot", "input_status", "preflight_text", "type_text_status", "media_session_help", "media_session_status",
     "list_memories", "read_memory", "search", "recent_activity",
     "read_recent_capture", "search_captures", "current_context", "get_schema",
 })

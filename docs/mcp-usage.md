@@ -132,10 +132,10 @@ independently of the device firmware and negotiated MCP protocol.
 After upgrading, disconnect and reconnect the MCP client. Restart any bridge
 that caches tool definitions, refresh the tool list and start a new chat if
 the old descriptions persist. Check the [handshake](#curl-smoke-test) for
-`serverInfo.name` of `nanokvm-remote-control`, version `v1.3.1` for this revision,
+`serverInfo.name` of `nanokvm-remote-control`, version `v1.4.0` for this revision,
 and `instructions`. Look for `observe` in the descriptions and input schemas of
 all three input actions below. Look for `wait_for_screen` and `observe.waitFor`.
-Check for `operationId`, `type_text_status` and
+Check for `input_status`, `preflight_text`, `operationId`, `type_text_status` and
 `cancel_type_text`. After reconnecting, check any pending paste first. Use a
 new capture for visual checks because capture IDs belong to the old session.
 
@@ -143,6 +143,8 @@ new capture for visual checks because capture IDs belong to the old session.
 | --- | --- |
 | Identify the current window, target or focus | Call `screenshot` with `{}` unless you already have a verified view. |
 | Enter text in a known field | Send a block with `type_text`. Omit captures during predictable intermediate input. |
+| Check exact punctuation or unfamiliar characters | Call [`preflight_text`](#preflight_text) with the whole message. For exact text, stop on any substitution. |
+| Diagnose unexpected input | Use [`input_status`](#input_status) for the saved layout, active routes and device-wide failures. |
 | Recover a long paste | Save a fresh `operationId` before calling `type_text`. On reconnect, query `type_text_status` first. |
 | Stop a running paste | Call `cancel_type_text` with the saved ID only when a stop is intended. Check for a terminal state before editing. |
 | Check the result of a click, shortcut or edit | Include `observe` on `click_mouse`, `press_keys` or `type_text`. Inspect that JPEG directly. Crop a known region. |
@@ -367,6 +369,88 @@ progress is separate. **Never repeat a shortcut, click or paste to recover a
 frame.** Use a standalone wait for continued motion or take a fresh screenshot.
 [Initial measurements](mcp-screen-wait.md) ·
 [4K performance and recovery tests](mcp-screen-wait-optimized.md)
+
+### `preflight_text`
+
+Use this optional read when character support is uncertain or punctuation
+must be exact. For routine input, call `type_text` directly. Both accept up
+to 1,024 Unicode code points. Preflight accepts only `text`.
+
+```json
+{"text":"C’est déjà l’été… 🙂"}
+```
+
+With Canadian French and compatible punctuation enabled, the result is
+
+```json
+{
+  "layout": "fr-CA",
+  "compatiblePunctuation": true,
+  "canType": false,
+  "substitutions": [
+    {"from": "’", "to": "'", "count": 2},
+    {"from": "…", "to": "...", "count": 1}
+  ],
+  "unsupported": ["U+1F642"],
+  "hidReportsSent": 0
+}
+```
+
+- **If `canType` is false**, the entire message would be rejected. Each
+  unsupported code point appears once in order of first occurrence. A
+  successful preview call can still report an untypable message.
+- **If `canType` is true**, check `substitutions` before proceeding. The
+  planner prefers native characters. Each replacement counts once per
+  input character, even when one ellipsis becomes three periods.
+- **For exact text**, stop on any proposed change. Match the host layout
+  and disable **Additional Compatability** for strict typing. A preview
+  reserves nothing. A new paste reads the settings again. An identical
+  retry with a retained operation ID returns the existing paste's status.
+
+Neither read sends reports, releases keys, captures the screen or creates
+an operation ID. A settings read error stops the call. Check the saved
+layout in the dashboard before trying again. The updated [Python bridge](#optional-python-stdio-bridge)
+can repeat these two reads during session recovery.
+
+### `input_status`
+
+Call with `{}`. For example, a device with a single absolute mouse might return
+
+```json
+{
+  "layout": "fr-CA",
+  "compatiblePunctuation": false,
+  "pointerMode": "single-absolute",
+  "switching": false,
+  "degraded": false,
+  "activeRoutes": ["hidg0/keyboard", "hidg2/absolute-pointer"],
+  "quiescing": false,
+  "deviceWideCounters": {
+    "rejected": 2,
+    "decodeRejected": 1,
+    "dispatchFailed": 1,
+    "backpressureDropped": 1
+  },
+  "lastDispatchError": "keyboard-state: write timeout"
+}
+```
+
+Routes show what the current USB profile permits. A switching, degraded or
+unknown pointer mode hides pointer routes. A quiescing router suspends all
+routes. Wait for a stable profile before sending new input.
+
+Counters cover all router users since server start, including browser and
+MCP input. **Do not add them.** Rejections include malformed reports and
+dispatch failures, including failed releases. A motion report dropped under
+backpressure can increment the drop counter without a rejection. Text rejected
+by the planner never reaches the router. Compare snapshots to identify new
+failures. `lastDispatchError` is empty until a dispatch fails. It retains a
+sanitized failure category through later decode errors and successes.
+
+USB dispatch cannot establish host layout, Caps Lock, focus or displayed
+characters. Use `type_text_status` for a tracked paste and inspect the field
+with `screenshot` before correcting uncertain input.
+[Local tests and Go+ checklist](mcp-input-diagnostics.md)
 
 ### `type_text`
 
@@ -932,11 +1016,13 @@ Expected built-in tools, plus the eight [memory tools](#switches-and-tool-availa
 ```text
 cancel_type_text
 click_mouse
+input_status
 media_session_close
 media_session_create
 media_session_help
 media_session_status
 move_mouse
+preflight_text
 press_keys
 screenshot
 scroll_mouse

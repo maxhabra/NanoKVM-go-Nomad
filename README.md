@@ -38,6 +38,7 @@ Times are medians from a NanoKVM Go+ on a local network with a 4K desktop unless
 - **[Screen waits](docs/mcp-usage.md#wait_for_screen)** returned a finished dialog on the first response in **60/60 simulated trials**, up from 20/60, halving client calls.
 - **Streaming JPEG comparison** cut the response time for a still 4K screen from **2,311 to 635 ms**. All 20 optimized waits settled, while all five original waits timed out.
 - **Timeout handling** preserved the input result and returned a verified dialog image in **20/20** Ctrl+O trials, including two that timed out.
+- **[Text preflight](docs/mcp-usage.md#preflight_text)** previews unsupported characters and punctuation substitutions without sending keys. [Input status](docs/mcp-usage.md#input_status) reports saved settings, active routes and device-wide failures. [Synthetic and Go+ results](docs/mcp-input-diagnostics.md)
 - **[Typing recovery](#mcp-typing-recovery)** let clients check, cancel or safely retry a paste. Retries during and after a real disconnect left **exactly 1,024 characters** in Notepad.
 - **[Session recovery](docs/mcp-usage.md#optional-python-stdio-bridge)** restored reads after a dropped reply and an expired session. The bridge replayed **zero** clicks, shortcuts or pastes.
 - **[Tool guidance](docs/mcp-usage.md#tool-discovery-and-client-refresh)** helped a local model choose a full recovery screenshot in **12/12** required tool choices, up from 0/12.

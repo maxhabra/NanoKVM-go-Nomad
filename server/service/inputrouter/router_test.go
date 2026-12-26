@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"os"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1284,4 +1286,92 @@ func putInt16(target []byte, value int16) {
 
 func pointerReleaseFrame(routes uint8) []byte {
 	return append(makeHeader(SourceBrowserPointer, KindPointerRelease), routes)
+}
+
+func TestInputDiagnosticsRoutes(t *testing.T) {
+	router := New(&fakeOutput{}, nil)
+	for _, tc := range []struct {
+		mode   hid.PointerMode
+		routes string
+	}{
+		{hid.PointerModeAbsolute, "hidg1/relative-pointer hidg2/absolute-pointer"},
+		{hid.PointerModeDigitizerStylus, "hidg1/relative-pointer hidg2/stylus"},
+		{hid.PointerModeTouchScreen, "hidg1/relative-pointer hidg2/touchscreen"},
+		{hid.PointerModeSingleAbsolute, "hidg2/absolute-pointer"},
+		{hid.PointerModeSingleRelative, "hidg1/relative-pointer"},
+		{hid.PointerModeSingleTouch, "hidg2/touchscreen"},
+		{hid.PointerModeSingleStylus, "hidg2/stylus"},
+		{hid.PointerModeUnknown, ""},
+	} {
+		for _, status := range []hid.PointerModeStatus{{Mode: tc.mode}, {Mode: tc.mode, Switching: true}, {Mode: tc.mode, Degraded: true}} {
+			want := "hidg0/keyboard"
+			if !status.Switching && !status.Degraded && tc.routes != "" {
+				want += " " + tc.routes
+			}
+			if d := router.InputDiagnostics(status); strings.Join(d.ActiveRoutes, " ") != want || d.Quiescing {
+				t.Fatalf("%+v: %+v", status, d)
+			}
+		}
+	}
+	if _, err := router.BeginInputQuiesce("test"); err != nil {
+		t.Fatal(err)
+	}
+	if d := router.InputDiagnostics(hid.PointerModeStatus{Mode: hid.PointerModeAbsolute}); !d.Quiescing || len(d.ActiveRoutes) != 0 {
+		t.Fatal(d)
+	}
+}
+
+func TestInputDiagnosticsConcurrentDispatch(t *testing.T) {
+	output := &transientRelativeOutput{}
+	router := New(output, nil)
+	status := hid.PointerModeStatus{Mode: hid.PointerModeAbsolute}
+	output.err = errors.New("private error with /path and raw report")
+	if router.RouteVirtualKeyboardSession(hid.InternalInputSessionAI, make([]byte, 8)) == nil {
+		t.Fatal("missing dispatch failure")
+	}
+	output.err = nil
+	if router.Route([]byte{ProtocolVersion}) == nil {
+		t.Fatal("missing decode rejection")
+	}
+	move := []byte{0, 12, 0, 0}
+	if err := router.RouteLegacyPointerSession(1, move, 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	output.timeouts = 1
+	if err := router.RouteLegacyPointerSession(1, move, 2, 0); err != nil {
+		t.Fatal(err)
+	}
+	want := DeviceCounters{Rejected: 2, DecodeRejected: 1, DispatchFailed: 1, BackpressureDropped: 1}
+	var group sync.WaitGroup
+	group.Go(func() {
+		for i := range 200 {
+			if err := router.RouteLegacyPointerSession(1, move, uint32(i+3), 0); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	group.Go(func() {
+		for range 200 {
+			if err := router.RouteVirtualKeyboardSession(hid.InternalInputSessionAI, make([]byte, 8)); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	for range 200 {
+		if d := router.InputDiagnostics(status); d.DeviceWideCounters != want || d.LastDispatchError != "keyboard-state: dispatch failed" {
+			t.Errorf("bad diagnostics: %+v", d)
+			break
+		}
+	}
+	group.Wait()
+	if s := router.Status(); s.Dispatched != 401 || s.LastError == "" || s.LastError == router.InputDiagnostics(status).LastDispatchError {
+		t.Fatal(s)
+	}
+	output.err = os.ErrNotExist
+	if router.ReleaseSession(1, "secret-sample") == nil {
+		t.Fatal("expected failed release")
+	}
+	if d := router.InputDiagnostics(status); d.LastDispatchError != "relative-pointer release: endpoint unavailable" || d.DeviceWideCounters.DispatchFailed != 2 {
+		t.Fatal(d)
+	}
 }

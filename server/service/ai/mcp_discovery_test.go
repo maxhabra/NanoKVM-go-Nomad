@@ -17,7 +17,7 @@ func TestMCPDiscovery(t *testing.T) {
 	if init.ServerInfo.Name != "nanokvm-remote-control" || init.ServerInfo.Version != mcpServerVersion {
 		t.Fatalf("server info: %+v", init.ServerInfo)
 	}
-	for _, term := range []string{"USB", "HDMI", "screenshot", "observe", "Memory Fabric", "dispatch"} {
+	for _, term := range []string{"USB", "HDMI", "screenshot", "observe", "Memory Fabric", "dispatch", "preflight_text", "input_status", "substitutions"} {
 		if !strings.Contains(init.Instructions, term) {
 			t.Errorf("initialize lacks %q", term)
 		}
@@ -48,6 +48,16 @@ func TestMCPDiscovery(t *testing.T) {
 			}
 		}
 		switch tool.Name {
+		case "preflight_text", "input_status":
+			if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint || len(schema.Examples) != 1 || !strings.Contains(tool.Description, "type_text") {
+				t.Fatalf("missing read-only guidance or example: %+v", tool)
+			}
+			before := len(f.output.writes)
+			f.call(t, tool.Name, string(schema.Examples[0]), false)
+			if before != len(f.output.writes) {
+				t.Fatal("read example sent input")
+			}
+			continue
 		case "click_mouse", "press_keys", "type_text", "screenshot":
 		default:
 			continue
@@ -117,7 +127,7 @@ func TestTypingDiscoveryAcrossSessions(t *testing.T) {
 	for _, tool := range list.Tools {
 		switch tool.Name {
 		case "type_text":
-			if !strings.Contains(tool.Description, "type_text_status") || !strings.Contains(tool.Description, "observe") {
+			if !strings.Contains(tool.Description, "preflight_text") || !strings.Contains(tool.Description, "type_text_status") || !strings.Contains(tool.Description, "observe") {
 				t.Fatal("missing retry or verification guidance")
 			}
 		case "type_text_status", "cancel_type_text":

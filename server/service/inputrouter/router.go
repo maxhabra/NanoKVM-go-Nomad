@@ -97,6 +97,7 @@ type Router struct {
 	lastInput              time.Time // protected by dispatch
 	errorMutex             sync.RWMutex
 	lastError              string
+	lastDispatchError      string
 	eventGate              EventGate
 }
 
@@ -235,8 +236,7 @@ func (router *Router) routeSessionAtEpoch(session SessionID, data []byte, eventE
 
 	event, err := Decode(data)
 	if err != nil {
-		router.decodeRejected.Add(1)
-		router.reject(err)
+		router.rejectDecode(err)
 		router.traces.Publish(TraceRecord{
 			Timestamp: now,
 			Stage:     "decode",
@@ -271,8 +271,7 @@ func (router *Router) routeSessionAtEpoch(session SessionID, data []byte, eventE
 		if err == nil {
 			err = router.routePointerReleaseLocked(session, event, &record, now)
 		} else {
-			router.dispatchFailed.Add(1)
-			router.reject(err)
+			router.rejectDispatch(err, kindName(event.Kind))
 			record.Error = err.Error()
 		}
 		record.RouterDurationUS = time.Since(routerStarted).Microseconds()
@@ -351,11 +350,10 @@ func (router *Router) routeSessionAtEpoch(session SessionID, data []byte, eventE
 	}
 
 	if err != nil {
-		router.dispatchFailed.Add(1)
 		if ok {
 			route.failed.Add(1)
 		}
-		router.reject(err)
+		router.rejectDispatch(err, kindName(event.Kind))
 		if record.Stage == "" {
 			record.Stage = "error"
 		}
@@ -450,9 +448,8 @@ func (router *Router) releaseRouteLocked(kind Kind, session SessionID, stage str
 		Meaning:   reason,
 	}
 	if err != nil {
-		router.dispatchFailed.Add(1)
 		route.failed.Add(1)
-		router.reject(err)
+		router.rejectDispatch(err, kindName(kind)+" release")
 		record.Error = err.Error()
 		router.traces.Publish(record)
 		return fmt.Errorf("release %s: %w", route.Name, err)
@@ -666,8 +663,7 @@ func (router *Router) Release(reason string) error {
 		Meaning:   reason,
 	}
 	if err != nil {
-		router.dispatchFailed.Add(1)
-		router.reject(err)
+		router.rejectDispatch(err, "release")
 		record.Error = err.Error()
 	}
 	router.traces.Publish(record)
@@ -693,9 +689,36 @@ func (router *Router) sessionReport(kind Kind, session SessionID) []byte {
 	return states[session].report
 }
 
-func (router *Router) reject(err error) {
-	router.rejected.Add(1)
+// Only fixed labels and known error classes cross the MCP boundary. Device
+// errors and release reasons can contain paths, reports or session details.
+func (router *Router) rejectDispatch(err error, operation string) {
+	reason := "dispatch failed"
+	switch {
+	case errors.Is(err, ErrInputRouterQuiescing):
+		reason = "router quiescing"
+	case errors.Is(err, ErrStaleInputRoutingEpoch):
+		reason = "stale routing epoch"
+	case errors.Is(err, hid.ErrPointerModeMismatch):
+		reason = "pointer mode mismatch"
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		reason = "write timeout"
+	case errors.Is(err, os.ErrClosed):
+		reason = "endpoint closed"
+	case errors.Is(err, os.ErrNotExist):
+		reason = "endpoint unavailable"
+	}
 	router.errorMutex.Lock()
+	router.dispatchFailed.Add(1)
+	router.rejected.Add(1)
+	router.lastDispatchError = operation + ": " + reason
+	router.lastError = err.Error()
+	router.errorMutex.Unlock()
+}
+
+func (router *Router) rejectDecode(err error) {
+	router.errorMutex.Lock()
+	router.decodeRejected.Add(1)
+	router.rejected.Add(1)
 	router.lastError = err.Error()
 	router.errorMutex.Unlock()
 }

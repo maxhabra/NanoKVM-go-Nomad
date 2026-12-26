@@ -1,6 +1,55 @@
 package inputrouter
 
-import "sort"
+import (
+	"sort"
+
+	"NanoKVM-Server/service/hid"
+)
+
+type DeviceCounters struct {
+	Rejected            uint64 `json:"rejected"`
+	DecodeRejected      uint64 `json:"decodeRejected"`
+	DispatchFailed      uint64 `json:"dispatchFailed"`
+	BackpressureDropped uint64 `json:"backpressureDropped"`
+}
+
+type InputDiagnostics struct {
+	ActiveRoutes       []string       `json:"activeRoutes"`
+	Quiescing          bool           `json:"quiescing"`
+	DeviceWideCounters DeviceCounters `json:"deviceWideCounters"`
+	LastDispatchError  string         `json:"lastDispatchError"`
+}
+
+// InputDiagnostics never waits on a HID dispatch or copies session data.
+// Routes describe profile eligibility, not successful USB enumeration.
+func (router *Router) InputDiagnostics(status hid.PointerModeStatus) InputDiagnostics {
+	router.errorMutex.RLock()
+	d := InputDiagnostics{
+		ActiveRoutes: []string{},
+		Quiescing:    inputEpochQuiescing(router.routingEpoch.Load()),
+		DeviceWideCounters: DeviceCounters{
+			Rejected: router.rejected.Load(), DecodeRejected: router.decodeRejected.Load(),
+			DispatchFailed: router.dispatchFailed.Load(), BackpressureDropped: router.backpressureDropped.Load(),
+		},
+		LastDispatchError: router.lastDispatchError,
+	}
+	router.errorMutex.RUnlock()
+	if d.Quiescing {
+		return d
+	}
+	gate := pointerModeEventGate(func() hid.PointerModeStatus { return status })
+	router.routeMutex.RLock()
+	defer router.routeMutex.RUnlock()
+	for _, kind := range []Kind{KindKeyboardState, KindRelativePointer, KindAbsolutePointer, KindStylus, KindTouchscreen} {
+		if kind != KindKeyboardState && (status.Switching || status.Degraded || status.Mode == hid.PointerModeUnknown || status.Mode == "") {
+			continue
+		}
+		if route, ok := router.routes[kind]; ok && gate(kind) == nil {
+			d.ActiveRoutes = append(d.ActiveRoutes, route.Name)
+		}
+	}
+	return d
+}
 
 type RouteStatus struct {
 	Kind         string `json:"kind"`

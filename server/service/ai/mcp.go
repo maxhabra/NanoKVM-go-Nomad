@@ -14,12 +14,13 @@ import (
 )
 
 // Version the MCP tool surface independently of firmware and the MCP protocol.
-const mcpServerVersion = "v1.3.2"
+const mcpServerVersion = "v1.4.0"
 
 const mcpInstructions = `Control the remote computer via USB keyboard and mouse. Use screenshot for a live HDMI view when the target or focus is uncertain. Memory Fabric tools, when listed, read stored history and OCR that may be stale.
 Reuse a verified view and group predictable input while focus is stable. Skip observation for predictable intermediate actions. For navigation, dialogs or important edits, add observe to press_keys, click_mouse or type_text. Inspect the returned JPEG directly. If it verifies the task, stop. Crop only known regions. Use click_mouse in capture mode for pixels in that image.
 For a delayed dialog use observe.waitFor="settled" to wait for change then stability, or "change" for the first difference. For an ongoing transition use wait_for_screen without input. Inspect wait.status and the image even on timeout.
 Success confirms dispatch only. If the image is missing or still changing, use screenshot. Never repeat input to get an image.
+Use input_status for saved settings, active routes and device-wide failures. For uncertain characters or exact punctuation, use preflight_text before type_text. Stop on unsupported characters or, for exact text, any substitutions. Skip preflight for routine typing.
 Before a long or retryable type_text, save a fresh operationId. If the reply is lost, call type_text_status with that ID first. While running, keep focus and wait, or use cancel_type_text to stop. If interrupted, untracked or unknown, inspect the field with screenshot before correcting it. Never replay blindly.`
 
 const (
@@ -216,13 +217,14 @@ func NewMCPHandler() http.Handler {
 
 func registerTools(server *mcp.Server, remote *Remote, limiter *toolRateLimiter) map[string]struct{} {
 	names := make(map[string]struct{})
+	registerInputDiagnostics(names, server, remote, limiter)
 	// Keep a copied discovery example harmless. A real request supplies the text.
 	typingSchema := actionSchema(TypeTextParams{Text: "", Observe: &ObservationParams{}})
 	typingSchema.Properties["operationId"].Pattern = typingIDPattern
 	registerControlTool(names, server, &mcp.Tool{
 		Name: "type_text",
 		Description: "Enter new text once in the focused field. Never retype to verify. Match the configured keyboard layout to the host and keep Caps Lock off. " +
-			"Compatible punctuation may substitute characters (check replacedCount). Other unsupported characters fail before typing. " +
+			"Use preflight_text for uncertain characters or exact punctuation. Stop on substitutions if exact text matters. Check replacedCount after typing. Unsupported text fails before input. " +
 			"When asked to verify, include observe: {} in this call and inspect the returned image. Omit observe for predictable intermediate text. Save a fresh operationId for long or retryable text. For a lost reply, query type_text_status first. Only identical requests with a retained ID are deduplicated. If untracked, inspect with screenshot. Counts confirm dispatch only.",
 		InputSchema: typingSchema,
 	}, typeTextHandler(remote, limiter))
@@ -294,13 +296,22 @@ func registerControlTool[In, Out any](names map[string]struct{}, server *mcp.Ser
 	mcp.AddTool(server, tool, handler)
 }
 
+// Enforce the limit here for both text tools. The SDK's maxLength error
+// would echo the entire submitted message to the client.
+func validateTextLength(text string) error {
+	if utf8.RuneCountInString(text) > maxTypeTextRunes {
+		return fmt.Errorf("text exceeds maximum length of %d runes", maxTypeTextRunes)
+	}
+	return nil
+}
+
 func typeTextHandler(remote *Remote, limiter *toolRateLimiter) mcp.ToolHandlerFor[TypeTextParams, TypeTextResult] {
 	return func(ctx context.Context, req *mcp.CallToolRequest, input TypeTextParams) (*mcp.CallToolResult, TypeTextResult, error) {
 		if err := input.Observe.validate(); err != nil {
 			return nil, TypeTextResult{}, err
 		}
-		if utf8.RuneCountInString(input.Text) > maxTypeTextRunes {
-			return nil, TypeTextResult{}, fmt.Errorf("text exceeds maximum length of %d runes", maxTypeTextRunes)
+		if err := validateTextLength(input.Text); err != nil {
+			return nil, TypeTextResult{}, err
 		}
 		input.DelayMS = clampDelayMS(input.DelayMS, defaultTypeDelayMS)
 		op, previous, err := remote.typing.begin(input, limiter)
