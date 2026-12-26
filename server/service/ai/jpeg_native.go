@@ -4,6 +4,7 @@ package ai
 
 /*
 #cgo LDFLAGS: -ljpeg -lm
+#include "jpeg_wait.h"
 #include <stdlib.h>
 #include <stdio.h>
 #include <setjmp.h>
@@ -84,6 +85,7 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"sync/atomic"
 	"unsafe"
 )
 
@@ -118,4 +120,32 @@ func cropJPEG(ctx context.Context, data []byte, r image.Rectangle, quality int) 
 		return nil, fmt.Errorf("invalid JPEG region size")
 	}
 	return C.GoBytes(unsafe.Pointer(p), C.int(n)), nil
+}
+
+func waitDifference(ctx context.Context, a, b []byte, w, h int, region image.Rectangle, equal bool) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if len(a) == 0 || len(b) == 0 {
+		return false, fmt.Errorf("empty comparison JPEG")
+	}
+	if equal {
+		b = nil // Validate the first identical pair once.
+	}
+	// C checks this flag between groups of scanlines. Neither decoder
+	// retains any Go memory after the synchronous call.
+	var cancelled uint32
+	stop := context.AfterFunc(ctx, func() { atomic.StoreUint32(&cancelled, 1) })
+	defer stop()
+	result := C.wait_jpeg_diff((*C.uchar)(unsafe.Pointer(unsafe.SliceData(a))), C.size_t(len(a)),
+		(*C.uchar)(unsafe.Pointer(unsafe.SliceData(b))), C.size_t(len(b)), C.int(w), C.int(h),
+		C.int(region.Min.X), C.int(region.Min.Y), C.int(region.Dx()), C.int(region.Dy()),
+		(*C.uint32_t)(unsafe.Pointer(&cancelled)))
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if result < 0 {
+		return false, fmt.Errorf("invalid or unsupported comparison JPEG")
+	}
+	return result == 1, nil
 }

@@ -96,16 +96,20 @@ func waitForScreen(ctx context.Context, limiter *toolRateLimiter, input Screensh
 		wait.Samples++
 		now = time.Now()
 		if baseline == nil {
-			baseline = &screenBaseline{frame, data}
+			baseline = &screenBaseline{frame: frame, jpeg: data}
 			quietSince = now
 			continue
 		}
-		change := baseline.compare(ctx, frame, data, input)
+		change := baseline.compare(ctx, frame, data, input, true)
 		if ctx.Err() != nil || !time.Now().Before(deadline) {
 			break
 		}
 		if change.Error != "" {
 			wait.Status, wait.Error = "error", change.Error
+			if change.invalidJPEG {
+				// A corrupt sample must never produce a clickable capture ID.
+				last, jpeg = ScreenshotResult{Message: change.Error}, nil
+			}
 			break
 		}
 		if change.Detected {
@@ -114,7 +118,7 @@ func waitForScreen(ctx context.Context, limiter *toolRateLimiter, input Screensh
 				wait.Status = "met"
 				break
 			}
-			baseline = &screenBaseline{frame, data}
+			baseline = &screenBaseline{frame: frame, jpeg: data, validated: true}
 			quietSince = now
 		} else if condition == "settled" && !quietSince.IsZero() && now.Sub(quietSince) >= screenQuietPeriod {
 			wait.Status = "met"

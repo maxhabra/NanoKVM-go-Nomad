@@ -1,0 +1,211 @@
+package ai
+
+import (
+	"bytes"
+	"context"
+	"image"
+	"image/jpeg"
+	"math/rand/v2"
+	"testing"
+	"time"
+)
+
+func waitJPEG(t testing.TB, img image.Image) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 85}); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func testFrame(w, h int) ScreenshotResult {
+	rect := &ScreenshotContentRect{Width: w, Height: h}
+	return ScreenshotResult{OK: true, SessionID: "vin", Width: w, Height: h, SourceWidth: w, SourceHeight: h, Content: rect, Capture: rect}
+}
+
+// Compare the optimized boolean result against the complete RGB count,
+// including partial tiles, nonzero crop offsets and tiny rectangles.
+func TestWaitDetectorParity(t *testing.T) {
+	rng := rand.New(rand.NewPCG(7, 11))
+	for i := 0; i < 256; i++ {
+		w, h := 32+rng.IntN(100), 32+rng.IntN(100)
+		src := image.NewYCbCr(image.Rect(0, 0, w, h), image.YCbCrSubsampleRatio420)
+		for j := range src.Y {
+			src.Y[j] = 100
+		}
+		for j := range src.Cb {
+			src.Cb[j], src.Cr[j] = 128, 128
+		}
+		a := waitJPEG(t, src)
+		x, y := rng.IntN(w), rng.IntN(h)
+		for v := y; v < min(y+1+i%16, h); v++ {
+			for u := x; u < min(x+1+i%13, w); u++ {
+				if i%3 == 0 {
+					src.Cr[src.COffset(u, v)] = 225
+				} else {
+					src.Y[src.YOffset(u, v)] = byte(110 + i%130)
+				}
+			}
+		}
+		b := waitJPEG(t, src)
+		frame := testFrame(w, h)
+		base := screenBaseline{frame: frame, jpeg: a}
+		for _, r := range []ScreenshotParams{{}, {X: x, Y: y, W: 1, H: 1}, {X: rng.IntN(12), Y: rng.IntN(12), W: w / 2, H: h / 2}, {X: 3, Y: 7, W: w, H: h}} {
+			ref := base.compare(t.Context(), frame, b, r, false)
+			got := base.compare(t.Context(), frame, b, r, true)
+			if ref.Error != "" || got.Error != "" || ref.Detected != got.Detected {
+				t.Fatalf("case %d region %+v: count=%+v wait=%+v", i, r, ref, got)
+			}
+		}
+	}
+}
+
+func TestWaitJPEGValidation(t *testing.T) {
+	good, changed := dialogJPEG(t, 0), dialogJPEG(t, 4)
+	frame := testFrame(320, 180)
+	base := screenBaseline{frame: frame, jpeg: good}
+	test := func(a *screenBaseline, b []byte) *ScreenChange {
+		return a.compare(t.Context(), frame, b, ScreenshotParams{}, true)
+	}
+	if d := test(&base, good); d.Error != "" || d.Detected || !base.validated {
+		t.Fatal(d)
+	}
+	if d := test(&base, changed); d.Error != "" || !d.Detected {
+		t.Fatal(d)
+	}
+	// Even after a large early change, the decoder must reject a bad tail.
+	for _, bad := range [][]byte{nil, changed[:50], changed[:len(changed)-60], good[:len(good)-60]} {
+		invalid := screenBaseline{frame: frame, jpeg: bad}
+		if test(&base, bad).Error == "" || test(&invalid, bad).Error == "" || invalid.validated {
+			t.Fatal("corrupt JPEG accepted")
+		}
+	}
+	frame.SessionID = "new"
+	if test(&base, good).Error == "" {
+		t.Fatal("equal bytes bypassed geometry check")
+	}
+	frame.SessionID = "vin"
+	frame.Capture = &ScreenshotContentRect{Left: 3, Width: 320, Height: 180}
+	if test(&base, good).Error == "" {
+		t.Fatal("equal bytes bypassed crop check")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if base.compare(ctx, base.frame, good, ScreenshotParams{}, true).Error == "" {
+		t.Fatal("cancelled match")
+	}
+}
+
+func TestWaitTruncatedBaselineBlocksDispatch(t *testing.T) {
+	f := newObservationTest(t, nil)
+	data := dialogJPEG(t, 0)
+	data = data[:len(data)-60]
+	if err := checkJPEG(data, 320, 180); err != nil {
+		t.Fatal("fixture must have a valid header")
+	}
+	captureSnapshot = func(context.Context, SnapshotRequest) (SnapshotHeader, []byte, error) {
+		h := successfulSnapshotHeader(len(data))
+		h.Width, h.Height = 320, 180
+		return h, data, nil
+	}
+	f.call(t, "press_keys", `{"keys":["KeyO"],"observe":{"waitFor":"settled"}}`, true)
+	if len(f.output.writes) != 0 {
+		t.Fatal("input on truncated baseline")
+	}
+}
+
+func wait4K(t testing.TB) ([]byte, []byte) {
+	src := image.NewGray(image.Rect(0, 0, 3840, 2160))
+	for i := range src.Pix {
+		src.Pix[i] = byte(42 + ((i/3840/25+i%3840/40)%2)*100)
+	}
+	a := waitJPEG(t, src)
+	for y := 90; y < 1200; y++ {
+		for x := 70; x < 1750; x++ {
+			src.Pix[y*3840+x] = 228
+		}
+	}
+	return a, waitJPEG(t, src)
+}
+
+func TestWait4K(t *testing.T) {
+	a, b := wait4K(t)
+	frame := testFrame(3840, 2160)
+	base := screenBaseline{frame: frame, jpeg: a}
+	if d := base.compare(t.Context(), frame, b, ScreenshotParams{}, true); d.Error != "" || !d.Detected {
+		t.Fatal(d)
+	}
+	if d := base.compare(t.Context(), frame, b, ScreenshotParams{X: 3000, Y: 1900, W: 200, H: 100}, true); d.Error != "" || d.Detected {
+		t.Fatal(d)
+	}
+	if d := base.compare(t.Context(), frame, a, ScreenshotParams{}, true); d.Error != "" || d.Detected {
+		t.Fatal(d)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+	defer cancel()
+	if d := base.compare(ctx, frame, b, ScreenshotParams{}, true); d.Error == "" || ctx.Err() == nil {
+		t.Fatal("deadline ignored")
+	}
+}
+
+func BenchmarkWait4K(b *testing.B) {
+	a, changed := wait4K(b)
+	frame := testFrame(3840, 2160)
+	for _, test := range []struct {
+		name                       string
+		wait, identical, validated bool
+	}{
+		{"original_equal", false, true, false}, {"new_equal", true, true, true},
+		{"new_first_equal", true, true, false}, {"original_change", false, false, false}, {"new_change", true, false, false},
+	} {
+		b.Run(test.name, func(b *testing.B) {
+			other := bytes.Clone(changed)
+			if test.identical {
+				other = bytes.Clone(a)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				base := screenBaseline{frame: frame, jpeg: a, validated: test.validated}
+				if !test.wait && test.identical {
+					// Original implementation always decoded both JPEGs.
+					left, e := decodeRGB(b.Context(), a, 3840, 2160)
+					if e != nil {
+						b.Fatal(e)
+					}
+					right, e := decodeRGB(b.Context(), other, 3840, 2160)
+					if e != nil {
+						b.Fatal(e)
+					}
+					if d := compareRGB(b.Context(), left, right, 3840, image.Rect(0, 0, 3840, 2160)); d.Error != "" || d.Detected {
+						b.Fatal(d)
+					}
+					continue
+				}
+				d := base.compare(b.Context(), frame, other, ScreenshotParams{}, test.wait)
+				if d.Error != "" || d.Detected == test.identical {
+					b.Fatal(d)
+				}
+			}
+		})
+	}
+}
+
+func TestWaitBadSampleAfterInput(t *testing.T) {
+	f := newObservationTest(t, nil)
+	first, last := dialogJPEG(t, 0), dialogJPEG(t, 4)
+	captureSnapshot = func(context.Context, SnapshotRequest) (SnapshotHeader, []byte, error) {
+		data := first
+		if len(f.output.writes) > 0 {
+			data = last[:len(last)-60]
+		}
+		h := successfulSnapshotHeader(len(data))
+		h.Width, h.Height = 320, 180
+		return h, data, nil
+	}
+	res := f.call(t, "press_keys", `{"keys":["ControlLeft","KeyO"],"observe":{"waitFor":"change"}}`, false)
+	frame := waitResult(t, res, "error")
+	if res.StructuredContent.(map[string]any)["ok"] != true || frame.OK || frame.CaptureID != "" || len(f.output.writes) != 2 {
+		t.Fatal(frame)
+	}
+}

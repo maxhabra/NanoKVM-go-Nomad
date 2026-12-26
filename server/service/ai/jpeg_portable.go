@@ -49,3 +49,18 @@ func cropJPEG(ctx context.Context, data []byte, rect image.Rectangle, quality in
 	err = jpeg.Encode(&out, src.SubImage(rect), &jpeg.Options{Quality: quality})
 	return out.Bytes(), err
 }
+
+// The device uses the streaming libjpeg implementation. Keep the portable
+// decoder as a reference for platforms without the native build tag.
+func waitDifference(ctx context.Context, a, b []byte, w, h int, region image.Rectangle, equal bool) (bool, error) {
+	left, err := decodeRGB(ctx, a, w, h)
+	if err != nil || equal {
+		return false, err
+	}
+	right, err := decodeRGB(ctx, b, w, h)
+	if err != nil {
+		return false, err
+	}
+	diff := compareRGB(ctx, left, right, w, region)
+	return diff.Detected, ctx.Err()
+}

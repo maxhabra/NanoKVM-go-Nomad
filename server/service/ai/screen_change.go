@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"image"
@@ -11,11 +12,13 @@ type ScreenChange struct {
 	Detected          bool    `json:"detected"`
 	ChangedPixelRatio float64 `json:"changedPixelRatio"`
 	Error             string  `json:"error,omitempty"`
+	invalidJPEG       bool
 }
 
 type screenBaseline struct {
-	frame ScreenshotResult
-	jpeg  []byte
+	frame     ScreenshotResult
+	jpeg      []byte
+	validated bool // Both geometry and complete JPEG decode checked in this call.
 }
 
 func (o *ObservationParams) needsBaseline() bool {
@@ -40,23 +43,28 @@ func beforeInput(ctx context.Context, limiter *toolRateLimiter, o *ObservationPa
 		return nil, fmt.Errorf("cannot capture baseline: %s. No input was sent", frame.Message)
 	}
 	if o.WaitFor != "" {
-		if err := checkJPEG(data, frame.Width, frame.Height); err != nil {
+		// Validate the entire JPEG before HID dispatch. A valid header alone
+		// does not rule out a truncated baseline. Release the slot before HID.
+		select {
+		case cropSlot <- struct{}{}:
+			defer func() { <-cropSlot }()
+		default:
+			return nil, fmt.Errorf("baseline comparison busy. No input was sent")
+		}
+		_, err := waitDifference(ctx, data, data, frame.Width, frame.Height, image.Rect(0, 0, frame.Width, frame.Height), true)
+		if err != nil {
 			return nil, fmt.Errorf("invalid baseline: %w. No input was sent", err)
 		}
 	}
-	return &screenBaseline{frame, data}, nil
+	return &screenBaseline{frame: frame, jpeg: data, validated: o.WaitFor != ""}, nil
 }
 
-func (b *screenBaseline) compare(ctx context.Context, after ScreenshotResult, data []byte, requested ScreenshotParams) *ScreenChange {
+func (b *screenBaseline) compare(ctx context.Context, after ScreenshotResult, data []byte, requested ScreenshotParams, waitOnly bool) *ScreenChange {
 	a := b.frame
-	if a.SessionID != after.SessionID || a.SourceWidth != after.SourceWidth || a.SourceHeight != after.SourceHeight || a.Width != after.Width || a.Height != after.Height || *a.Capture != *after.Capture || *a.Content != *after.Content {
+	if a.Capture == nil || after.Capture == nil || a.Content == nil || after.Content == nil ||
+		a.SessionID != after.SessionID || a.SourceWidth != after.SourceWidth || a.SourceHeight != after.SourceHeight ||
+		a.Width != after.Width || a.Height != after.Height || *a.Capture != *after.Capture || *a.Content != *after.Content {
 		return &ScreenChange{Error: "geometry or capture session changed"}
-	}
-	select {
-	case cropSlot <- struct{}{}:
-		defer func() { <-cropSlot }()
-	default:
-		return &ScreenChange{Error: "comparison busy"}
 	}
 	// Exclude pixels added for minimum size or alignment.
 	region := image.Rect(0, 0, a.Width, a.Height)
@@ -67,9 +75,36 @@ func (b *screenBaseline) compare(ctx context.Context, after ScreenshotResult, da
 	if region.Empty() {
 		return &ScreenChange{Error: "empty comparison region"}
 	}
+	if err := ctx.Err(); err != nil {
+		return &ScreenChange{Error: err.Error()}
+	}
+	// A different encoding can still represent the same pixels. Only skip
+	// work for an exact match to a successfully decoded, call-local anchor.
+	equal := bytes.Equal(b.jpeg, data)
+	if equal && b.validated {
+		return &ScreenChange{}
+	}
+	select {
+	case cropSlot <- struct{}{}:
+		defer func() { <-cropSlot }()
+	default:
+		return &ScreenChange{Error: "comparison busy"}
+	}
+	if waitOnly {
+		detected, err := waitDifference(ctx, b.jpeg, data, a.Width, a.Height, region, equal)
+		if err != nil {
+			return &ScreenChange{Error: err.Error(), invalidJPEG: true}
+		}
+		b.validated = true
+		return &ScreenChange{Detected: detected}
+	}
+	// detectChange promises a ratio over the entire requested rectangle.
 	left, err := decodeRGB(ctx, b.jpeg, a.Width, a.Height)
 	if err != nil {
 		return &ScreenChange{Error: "invalid baseline JPEG"}
+	}
+	if equal {
+		return &ScreenChange{}
 	}
 	right, err := decodeRGB(ctx, data, a.Width, a.Height)
 	if err != nil {

@@ -165,7 +165,7 @@ func observeAfterInput(ctx context.Context, limiter *toolRateLimiter, o *Observa
 			input.TimeoutMS = new(o.timeoutMS() - o.delayMS())
 			output, jpeg = takeScreenshot(ctx, input)
 			if baseline != nil && output.OK {
-				output.Change = baseline.compare(ctx, output, jpeg, o.ScreenshotParams)
+				output.Change = baseline.compare(ctx, output, jpeg, o.ScreenshotParams, false)
 			}
 		}
 	}
