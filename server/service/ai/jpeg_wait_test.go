@@ -158,6 +158,7 @@ func BenchmarkWait4K(b *testing.B) {
 	}{
 		{"original_equal", false, true, false}, {"new_equal", true, true, true},
 		{"new_first_equal", true, true, false}, {"original_change", false, false, false}, {"new_change", true, false, false},
+		{"new_change_validated", true, false, true},
 	} {
 		b.Run(test.name, func(b *testing.B) {
 			other := bytes.Clone(changed)

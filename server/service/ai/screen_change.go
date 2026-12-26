@@ -51,7 +51,7 @@ func beforeInput(ctx context.Context, limiter *toolRateLimiter, o *ObservationPa
 		default:
 			return nil, fmt.Errorf("baseline comparison busy. No input was sent")
 		}
-		_, err := waitDifference(ctx, data, data, frame.Width, frame.Height, image.Rect(0, 0, frame.Width, frame.Height), true)
+		_, err := waitDifference(ctx, data, data, frame.Width, frame.Height, image.Rect(0, 0, frame.Width, frame.Height), true, false)
 		if err != nil {
 			return nil, fmt.Errorf("invalid baseline: %w. No input was sent", err)
 		}
@@ -91,7 +91,7 @@ func (b *screenBaseline) compare(ctx context.Context, after ScreenshotResult, da
 		return &ScreenChange{Error: "comparison busy"}
 	}
 	if waitOnly {
-		detected, err := waitDifference(ctx, b.jpeg, data, a.Width, a.Height, region, equal)
+		detected, err := waitDifference(ctx, b.jpeg, data, a.Width, a.Height, region, equal, b.validated)
 		if err != nil {
 			return &ScreenChange{Error: err.Error(), invalidJPEG: true}
 		}

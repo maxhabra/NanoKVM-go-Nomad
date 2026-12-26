@@ -122,7 +122,7 @@ func cropJPEG(ctx context.Context, data []byte, r image.Rectangle, quality int) 
 	return C.GoBytes(unsafe.Pointer(p), C.int(n)), nil
 }
 
-func waitDifference(ctx context.Context, a, b []byte, w, h int, region image.Rectangle, equal bool) (bool, error) {
+func waitDifference(ctx context.Context, a, b []byte, w, h int, region image.Rectangle, equal, anchorValidated bool) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -134,13 +134,17 @@ func waitDifference(ctx context.Context, a, b []byte, w, h int, region image.Rec
 	}
 	// C checks this flag between groups of scanlines. Neither decoder
 	// retains any Go memory after the synchronous call.
+	var validated C.int
+	if anchorValidated {
+		validated = 1
+	}
 	var cancelled uint32
 	stop := context.AfterFunc(ctx, func() { atomic.StoreUint32(&cancelled, 1) })
 	defer stop()
 	result := C.wait_jpeg_diff((*C.uchar)(unsafe.Pointer(unsafe.SliceData(a))), C.size_t(len(a)),
 		(*C.uchar)(unsafe.Pointer(unsafe.SliceData(b))), C.size_t(len(b)), C.int(w), C.int(h),
 		C.int(region.Min.X), C.int(region.Min.Y), C.int(region.Dx()), C.int(region.Dy()),
-		(*C.uint32_t)(unsafe.Pointer(&cancelled)))
+		validated, (*C.uint32_t)(unsafe.Pointer(&cancelled)))
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}

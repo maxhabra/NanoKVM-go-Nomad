@@ -46,7 +46,7 @@ static int begin_wait(struct wait_decoder *d, jmp_buf *escape,
 // the requested region, not JPEG alignment padding. Only two rows are live.
 static int scan_wait(struct wait_decoder d[2], unsigned char *a, size_t na,
                      unsigned char *b, size_t nb, int w, int h,
-                     int x, int y, int rw, int rh, uint32_t *cancelled) {
+                     int x, int y, int rw, int rh, int anchor_validated, uint32_t *cancelled) {
     jmp_buf escape;
     if (setjmp(escape)) return -1;
     if (!begin_wait(&d[0], &escape, a, na, w, h) ||
@@ -87,7 +87,11 @@ static int scan_wait(struct wait_decoder d[2], unsigned char *a, size_t na,
             }
         }
     }
-    for (int j = 0; j < (b ? 2 : 1); ++j) {
+    // A validated anchor is immutable within this wait. Once we stop
+    // counting, only the new sample still needs its tail checked. The
+    // outer scope destroys the partially read decoder too.
+    int first = (b && anchor_validated) ? 1 : 0;
+    for (int j = first; j < (b ? 2 : 1); ++j) {
         // We still need to validate the entropy data in every remaining
         // MCU. Skipping to the very end can bypass that work in libjpeg.
         // Leave the last scanline for a real read, even for equality.
@@ -106,13 +110,13 @@ static int scan_wait(struct wait_decoder d[2], unsigned char *a, size_t na,
 }
 
 int wait_jpeg_diff(unsigned char *a, size_t na, unsigned char *b, size_t nb,
-                   int w, int h, int x, int y, int rw, int rh, uint32_t *cancelled) {
+                   int w, int h, int x, int y, int rw, int rh, int anchor_validated, uint32_t *cancelled) {
     if (w <= 0 || h <= 0 || (int64_t)w*h > 4096*2160 || x < 0 || y < 0 ||
         rw <= 0 || rh <= 0 || x > w-rw || y > h-rh) return -1;
     // The decoder state must outlive the frame containing setjmp, and
     // libjpeg must never jump across the Go/C boundary.
     struct wait_decoder d[2] = {0};
-    int result = scan_wait(d, a, na, b, nb, w, h, x, y, rw, rh, cancelled);
+    int result = scan_wait(d, a, na, b, nb, w, h, x, y, rw, rh, anchor_validated, cancelled);
     for (int i = 0; i < 2; ++i) {
         if (d[i].input.mem) jpeg_destroy_decompress(&d[i].input);
     }
