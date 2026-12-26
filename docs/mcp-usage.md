@@ -110,10 +110,12 @@ Keep the directory accessible only to the client account. Launch with
 
 The adapter reuses a connection and verifies the CA, hostname and leaf
 certificate on every new connection. It expects NanoKVM's finite POST
-responses. On a session HTTP 404 it negotiates again and refreshes the
-tool list. It can retry a known read once, including a wait rejected
-before execution. If a connection breaks with the outcome unknown, only
-selected reads can retry. An interrupted wait loses its initial frame.
+responses. After a disconnect it can retry a known read once. If the
+original request or that retry gets a session HTTP 404, the adapter
+renegotiates once and refreshes the tool list before resubmitting an
+eligible read. A 404 rejects the request before execution. An interrupted
+`wait_for_screen` loses its initial frame, so only a direct 404 permits
+restarting it. A second session expiry stops recovery.
 
 **The adapter never retries input.** Inspect the screen and check
 `type_text_status` for pending typing. Get a fresh capture before clicking.
@@ -350,9 +352,11 @@ dialog might return these wait fields.
 {"condition":"settled","status":"met","changed":true,"samples":7,"elapsedMs":615}
 ```
 
-- `met` means the visual condition was observed. `changed` records whether
-  any comparison found a change. `samples` excludes the pre-input frame.
-- `timed_out` returns the latest successful frame from the wait if available.
+- `met` means the visual condition was observed before the deadline.
+  `changed` records whether any completed comparison found a change.
+  `samples` counts validated frames and excludes the pre-input frame.
+- `timed_out` returns the last fully validated frame from the wait if available.
+  A comparison finishing at or after the deadline cannot replace that frame.
   A timeout with `ok:true` on the image still means the condition was unmet.
 - `error` includes a reason in `wait.error`, for example a source change.
   If the image's `ok` is false, use `screenshot` to inspect the current UI.

@@ -1,6 +1,6 @@
 # NanoKVM-Go Nomad
 
-[English](README.md) · [下载构建版本](https://github.com/maxhabra/NanoKVM-go-Nomad/releases/latest) · [安装方法](#安装-nomad) · [摄像头设置与校准](docs/remote-webcam.md) · [更新记录](CHANGELOG.md)
+[English](README.md) · [下载构建版本](https://github.com/maxhabra/NanoKVM-go-Nomad/releases/latest) · [安装方法](#安装-nomad) · [摄像头设置与校准](docs/remote-webcam.md) · [更新记录](CHANGELOG.md) · [MCP 改进](#mcp-改进)
 
 ## 关于 Nomad
 
@@ -12,8 +12,6 @@ Nomad 是 Sipeed NanoKVM-Go 的一个分支，面向外出时仍需使用固定�
 
 - **USB 摄像头共享。** 工作站可以把浏览器端的摄像头当作 720p USB 摄像头使用。传输会适应上行带宽，菜单中可查看实时数据。
 - **目标键盘布局。** 控制台的粘贴功能与 MCP 文本输入支持 11 种布局，包括加拿大法语、加拿大多语言标准和微软拼音。
-- **[MCP 视觉反馈](#mcp-视觉反馈)。** 点击、按下快捷键或输入文字后，客户端可在同一次调用中获取最新的完整或局部截图，无需再次请求即可检查结果。
-- **[MCP 输入恢复](#mcp-输入恢复)。** 断线后可以查询长文本的输入进度或停止输入。使用同一操作 ID 重试时只返回进度，避免重复输入。
 - **[增强兼容性](#增强兼容性)。** 控制台粘贴和 MCP 可替换当前键盘布局无法输入的常见标点和空格。全部 11 种布局均默认启用此功能。
 - **USB 端点管理。** 可以查看 Go+ 的七个 USB IN 端点还有几个可用。鼠标默认使用一个端点。
 
@@ -23,11 +21,34 @@ Nomad 是 Sipeed NanoKVM-Go 的一个分支，面向外出时仍需使用固定�
 - **菜单栏。** 单击图标执行常用操作，悬停可打开更多选项。图标颜色反映运行状态。只读预览、裁剪和 EDID 选择集中在 Screen 菜单。
 - **连接时自动启用。** 每个浏览器可以分别设置连接后是否启用声音播放、麦克风共享、摄像头共享和鼠标抖动器。
 - **[鼠标抖动器](#鼠标抖动器)。** 空闲时的移动间隔从 30–60 秒延长到 **60–90 秒**。即使所有查看器都已断开，指针也只会轻微移动，不再沿长曲线移动。可在菜单栏设置、暂停或继续倒计时。
-- **[MCP 客户端指引](docs/mcp-usage.md#tool-discovery-and-client-refresh)。** Nomad 会向 AI 客户端说明何时复用已有画面、如何在操作时获取局部截图，以及截图失败后如何避免重复输入。升级后请重新连接以刷新工具说明和示例。
 - **MCP 鼠标控制。** [在当前位置点击](docs/mcp-usage.md#click_mouse)和[滚动](docs/mcp-usage.md#scroll_mouse)时，MCP 会使用当前启用的 USB 鼠标。若仅启用绝对定位鼠标，先用 `move_mouse` 定位一次。只要指针仍在原处，MCP 就能继续使用该位置。
 - **显示配置。** 原有的五种显示模式现在各自对应一个显示器型号。所选 EDID 同时提供型号和时序。
 - **USB 设备名称。** 高级设置可单独指定摄像头和 USB 配置名称。复合设备、音频、存储和摄像头均有更新后的默认名称。
 - **离线更新。** 一个 Nomad 更新包即可安装应用程序和配套的摄像头内核。控制台和更新页均显示 Nomad 构建版本。
+
+## MCP 改进
+
+除标明为模拟测试的项目外，以下时间均为局域网内 NanoKVM Go+ 连接 4K 桌面时测得的中位数。
+
+- **[HTTPS 连接复用](docs/mcp-usage.md#optional-python-stdio-bridge)** 让后续 4K 截图耗时减少 **46%**（561 → 303 毫秒），640 × 176 局部截图耗时减少 **64%**（439 → 160 毫秒）。
+- **[操作后视觉反馈](#mcp-视觉反馈)** 随操作返回 480 × 70 的局部截图，验证从**两次调用减至一次**，耗时从 802 降至 519 毫秒。
+- **操作后返回局部截图**让打开对话框、输入文字和点击的完整流程从 **7 次调用减至 4 次**，耗时减少 27%，JPEG 数据量减少 72%。
+- **[按像素点击](docs/mcp-usage.md#click_mouse)** 使用返回截图的像素坐标，**100 次全部命中目标**，7 次无效请求均未发送鼠标输入。
+- **[变化检测](docs/mcp-usage.md#compare-a-region-before-and-after-input)** 识别了 **18 次对话框变化**，5 次对照测试均无误报。
+- **[等待画面稳定](docs/mcp-usage.md#wait_for_screen)** 让模拟测试中首次响应就显示完整对话框的次数从 20/60 增至 **60/60**，客户端调用次数减半。
+- **流式 JPEG 比较**将静止 4K 画面的响应时间从 **2,311 降至 635 毫秒**。优化后 20 次均确认画面稳定，原版 5 次均超时。
+- **超时画面验证**保留输入结果，最终 **20 次** Ctrl+O 测试均返回正确的对话框画面，包括 2 次未能在两秒内确认稳定的情况。
+- **[输入恢复](#mcp-输入恢复)** 支持查询进度、取消和安全重试。实际断线后，在输入期间和完成后分别重试，记事本中仍只有 **1,024 个字符**。
+- **[会话恢复](docs/mcp-usage.md#optional-python-stdio-bridge)** 在响应丢失且会话过期后恢复读取，桥接程序**没有重复执行**点击、快捷键或粘贴。
+- **[工具指引](docs/mcp-usage.md#tool-discovery-and-client-refresh)** 让本地模型在必须选择工具时，选择全屏截图进行恢复的次数从 0/12 增至 **12/12**。
+
+**测试与基准结果**
+
+- **输入与截图** · [点击](https://github.com/maxhabra/NanoKVM-go-Nomad/issues/21#issuecomment-7924893626) · [视觉反馈](https://github.com/maxhabra/NanoKVM-go-Nomad/issues/21#issuecomment-7926761237) · [裁剪与完整流程](https://github.com/maxhabra/NanoKVM-go-Nomad/issues/21#issuecomment-7927887337) · [P0 汇总](https://github.com/maxhabra/NanoKVM-go-Nomad/issues/21#issuecomment-7928660251) · [工具发现](https://github.com/maxhabra/NanoKVM-go-Nomad/issues/22#issuecomment-8038670515) · [输入与模型测试](docs/mcp-typing-recovery.md)
+- **P1.4** · [输入恢复](https://github.com/maxhabra/NanoKVM-go-Nomad/issues/23#issuecomment-8039607859) · [客户端指引](https://github.com/maxhabra/NanoKVM-go-Nomad/issues/23#issuecomment-8040119366) · [代码审查](https://github.com/maxhabra/NanoKVM-go-Nomad/issues/23#issuecomment-8041401947)
+- **画面等待** · [初始测试](docs/mcp-screen-wait.md) · [4K 与 HTTPS 对比](docs/mcp-screen-wait-optimized.md) · [故障测试与 30 分钟稳定性测试](docs/mcp-screen-wait-optimized.md#failure-tests-for-23)
+- **逐次测试数据（CSV）** · [模拟](docs/mcp-screen-wait.csv) · [实机](docs/mcp-screen-wait-live.csv) · [优化后模拟](docs/mcp-screen-wait-optimized-synthetic.csv) · [优化后实机](docs/mcp-screen-wait-optimized-live.csv) · [HTTPS](docs/mcp-screen-wait-transport.csv) · [对照](docs/mcp-screen-wait-checks.csv)
+- **v1.3.2 数据（CSV）** · [对话框](docs/mcp-screen-wait-v132-live.csv) · [4K 稳定性](docs/mcp-screen-wait-v132-soak.csv) · [服务器内存](docs/mcp-screen-wait-v132-memory.csv)
 
 ## 错误修复
 

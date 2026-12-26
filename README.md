@@ -1,6 +1,6 @@
 # NanoKVM-Go Nomad
 
-[中文](README.zh.md) · [Download a build](https://github.com/maxhabra/NanoKVM-go-Nomad/releases/latest) · [Installation](#install-a-nomad-build) · [Webcam setup and calibration](docs/remote-webcam.md) · [Changelog](CHANGELOG.md)
+[中文](README.zh.md) · [Download a build](https://github.com/maxhabra/NanoKVM-go-Nomad/releases/latest) · [Installation](#install-a-nomad-build) · [Webcam setup and calibration](docs/remote-webcam.md) · [Changelog](CHANGELOG.md) · [MCP improvements](#mcp-improvements)
 
 ## About
 
@@ -12,8 +12,6 @@ This repository contains the source and offline builds for the **Go+ running fir
 
 - **USB webcam sharing.** Present a browser camera to the workstation as a 720p USB webcam. The stream adapts to the available upload bandwidth and reports live delivery statistics.
 - **Target keyboard layouts.** Choose from 11 layouts for dashboard Paste and MCP text entry, including Canadian French, Canadian Multilingual Standard and Microsoft Pinyin.
-- **[MCP visual feedback](#mcp-visual-feedback).** Click, press a shortcut or type text and get a fresh screenshot or crop in the same call. A client can check the result without a second request.
-- **[MCP typing recovery](#mcp-typing-recovery).** Check or stop a long paste after a disconnect. Protected retries return progress without typing twice.
 - **[Additional Compatability](#additional-compatability).** Web Paste and MCP can substitute common punctuation and spaces that the selected keyboard layout cannot type. This setting is on by default for all 11 layouts.
 - **USB endpoint management.** See how many of the Go+’s seven USB IN endpoints are available. The mouse uses one endpoint by default.
 
@@ -23,11 +21,34 @@ This repository contains the source and offline builds for the **Go+ running fir
 - **Menu bar.** Click an icon for its everyday action and hover for secondary controls. Active icons show what is running. Screen brings view-only mode, cropping and EDID selection together.
 - **Activate on Connect.** Set up each browser to start audio playback, microphone sharing, webcam sharing or Mouse Jiggler independently when it connects.
 - **[Mouse Jiggler](#mouse-jiggler).** The idle interval increased from 30–60 to **60–90 seconds**. The Go+ now uses short nudges even when all viewers disconnect. You can set, pause and resume the timer from the menu bar.
-- **[MCP client guidance](docs/mcp-usage.md#tool-discovery-and-client-refresh).** Nomad tells connected AI clients when to reuse a view, request a crop with an action and recover from a missing image without repeating input. Reconnect after upgrading to refresh the tool descriptions and examples.
 - **MCP mouse control.** [Clicks at the current pointer](docs/mcp-usage.md#click_mouse) and [scrolling](docs/mcp-usage.md#scroll_mouse) use the active USB mouse. With a single absolute mouse, position the pointer once with `move_mouse`. MCP can reuse that point as long as the pointer stays there.
 - **Display profiles.** Each of Sipeed’s five display modes now advertises a distinct monitor identity. The selected EDID supplies the name and timing together.
 - **USB device names.** Advanced settings let you name the webcam and USB configuration. The composite device, audio, storage and camera have updated defaults.
 - **Offline updates.** A single Nomad bundle installs the application and matching webcam-enabled kernel. The dashboard and update screen show the Nomad build.
+
+## MCP improvements
+
+Times are medians from a NanoKVM Go+ on a local network with a 4K desktop unless marked as simulated.
+
+- **[Persistent HTTPS](docs/mcp-usage.md#optional-python-stdio-bridge)** cut repeat screenshot time by **46%** at 4K (561 → 303 ms) and **64%** for a 640 × 176 crop (439 → 160 ms).
+- **[Visual feedback](#mcp-visual-feedback)** returned a 480 × 70 crop with the action in **one call instead of two**, cutting verification time from 802 to 519 ms.
+- **Cropped action results** cut a dialog, typing and click workflow from **7 calls to 4**, taking 27% less time and sending 72% fewer JPEG bytes.
+- **[Pixel clicks](docs/mcp-usage.md#click_mouse)** hit **100/100 targets** using coordinates from the returned image. Seven invalid requests sent no mouse input.
+- **[Change detection](docs/mcp-usage.md#compare-a-region-before-and-after-input)** caught **18/18 dialog transitions** and reported no false changes in five controls.
+- **[Screen waits](docs/mcp-usage.md#wait_for_screen)** returned a finished dialog on the first response in **60/60 simulated trials**, up from 20/60, halving client calls.
+- **Streaming JPEG comparison** cut the response time for a still 4K screen from **2,311 to 635 ms**. All 20 optimized waits settled, while all five original waits timed out.
+- **Timeout handling** preserved the input result and returned a verified dialog image in **20/20** Ctrl+O trials, including two that timed out.
+- **[Typing recovery](#mcp-typing-recovery)** let clients check, cancel or safely retry a paste. Retries during and after a real disconnect left **exactly 1,024 characters** in Notepad.
+- **[Session recovery](docs/mcp-usage.md#optional-python-stdio-bridge)** restored reads after a dropped reply and an expired session. The bridge replayed **zero** clicks, shortcuts or pastes.
+- **[Tool guidance](docs/mcp-usage.md#tool-discovery-and-client-refresh)** helped a local model choose a full recovery screenshot in **12/12** required tool choices, up from 0/12.
+
+**Tests and benchmark results**
+
+- **Input and captures** · [Clicks](https://github.com/maxhabra/NanoKVM-go-Nomad/issues/21#issuecomment-7924893626) · [Visual feedback](https://github.com/maxhabra/NanoKVM-go-Nomad/issues/21#issuecomment-7926761237) · [Crop and workflow benchmarks](https://github.com/maxhabra/NanoKVM-go-Nomad/issues/21#issuecomment-7927887337) · [P0 summary](https://github.com/maxhabra/NanoKVM-go-Nomad/issues/21#issuecomment-7928660251) · [Discovery](https://github.com/maxhabra/NanoKVM-go-Nomad/issues/22#issuecomment-8038670515) · [Typing and model trials](docs/mcp-typing-recovery.md)
+- **P1.4** · [Disconnect tests](https://github.com/maxhabra/NanoKVM-go-Nomad/issues/23#issuecomment-8039607859) · [Client guidance](https://github.com/maxhabra/NanoKVM-go-Nomad/issues/23#issuecomment-8040119366) · [Input and capture review](https://github.com/maxhabra/NanoKVM-go-Nomad/issues/23#issuecomment-8041401947)
+- **Screen waits** · [Original tests](docs/mcp-screen-wait.md) · [4K and HTTPS comparisons](docs/mcp-screen-wait-optimized.md) · [Failure tests and 30-minute soak](docs/mcp-screen-wait-optimized.md#failure-tests-for-23)
+- **Trial data (CSV)** · [Synthetic](docs/mcp-screen-wait.csv) · [Hardware](docs/mcp-screen-wait-live.csv) · [Optimized synthetic](docs/mcp-screen-wait-optimized-synthetic.csv) · [Optimized hardware](docs/mcp-screen-wait-optimized-live.csv) · [HTTPS](docs/mcp-screen-wait-transport.csv) · [Controls](docs/mcp-screen-wait-checks.csv)
+- **v1.3.2 data (CSV)** · [Dialog trials](docs/mcp-screen-wait-v132-live.csv) · [4K soak](docs/mcp-screen-wait-v132-soak.csv) · [Server memory](docs/mcp-screen-wait-v132-memory.csv)
 
 ## Bug Fixes
 

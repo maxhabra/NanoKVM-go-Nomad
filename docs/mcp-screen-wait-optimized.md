@@ -1,6 +1,7 @@
 # P1.5 · 4K comparison and client recovery
 
-Retest on 2026-12-25 for [#23](https://github.com/maxhabra/NanoKVM-go-Nomad/issues/23).
+Performance comparisons on 2026-12-25 and final Go+ verification on
+2026-12-26 for [#23](https://github.com/maxhabra/NanoKVM-go-Nomad/issues/23).
 [Original measurements](mcp-screen-wait.md) · [Client guide](mcp-usage.md#wait_for_screen)
 
 ## Changes under test
@@ -30,6 +31,10 @@ Retest on 2026-12-25 for [#23](https://github.com/maxhabra/NanoKVM-go-Nomad/issu
   Only known reads can be retried once. An ambiguous disconnect during a
   wait loses its baseline and is surfaced to the caller. A server update
   alone cannot change client transport behavior.
+- [`76f6b3c`](https://github.com/maxhabra/NanoKVM-go-Nomad/commit/76f6b3c4aec38a2e59abb9128c6a8af49f6b4d78)
+  completes v1.3.2. Validate samples before returning a JPEG or capture ID.
+  Check cancellation at most 64 skipped rows apart. Handle session expiry
+  even if the first HTTP 404 arrives on a reconnected read.
 
 ## Synthetic gate
 
@@ -96,6 +101,97 @@ go test -tags nomad_jpeg -run '^$' -bench 'BenchmarkWait(Color)?4K' -benchtime=1
 MCP_WAIT_TRIALS=1 go test -tags nomad_jpeg -count=1 -v -run '^TestMCPWaitComparison$' ./service/ai
 (cd ../support/tools/mcp && MCP_BRIDGE_BENCH=1 python3 -B -m unittest -v test_bridge)
 ```
+
+### Failure tests for #23
+
+[Wait comparisons](../server/service/ai/mcp_wait_comparison_test.go) ·
+[Dialog and input tests](../server/service/ai/mcp_wait_test.go) ·
+[Deadline tests](../server/service/ai/mcp_wait_failure_test.go) ·
+[4K grayscale](../server/service/ai/jpeg_wait_test.go) ·
+[4K color](../server/service/ai/jpeg_wait_color_test.go) ·
+[Fault injection](../server/service/ai/testdata/jpeg_wait_soak.c) ·
+[Bridge tests](../support/tools/mcp/test_bridge.py)
+
+Run `TestMCPWaitDefaultDeadline`, `TestMCPWaitSlow4KDeadline` and
+`TestMCPWaitUnverifiedFrame` with and without `-tags nomad_jpeg`. The
+virtual clock places a change at 1999, 2000 and 2001 ms. Only the first
+qualifies. The real-time test reserves the last 2 ms for a bottom-right
+4K change and checks the earlier JPEG, capture ID, timestamp and size.
+
+For a standalone sanitizer run on Linux with libjpeg-turbo development
+files, start in `server/service/ai`. GNU linker wrappers inject cancellation
+after real scanline reads and skips, without hooks in the production build.
+Each round also tests truncation, an invalid marker, recovery with a valid
+change and single-image validation.
+
+```sh
+out=$(mktemp -d)
+gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all \
+  -fno-omit-frame-pointer -I. jpeg_wait.c testdata/jpeg_wait_soak.c \
+  -Wl,--wrap=jpeg_read_scanlines,--wrap=jpeg_skip_scanlines -ljpeg -o "$out/soak"
+ASAN_OPTIONS=detect_leaks=1:quarantine_size_mb=32 "$out/soak"
+```
+
+Local Linux ARM64 results on 2026-12-26
+
+- The sanitizer harness passed 50,000 rounds at 320 × 180 and 256 at
+  3840 × 2160 with no reported memory errors, leaks or undefined behavior.
+- Both decoder paths passed three wait-suite runs. The six slow 4K waits
+  took 2000–2001 ms. The race detector and vet passed for AI, input routing
+  and the HTTP router. The native wait suite also passed under Go ASan.
+- All 15 bridge tests passed. The stub dropped the response after a
+  simulated click, shortcut or paste and expired the session. Each action
+  reached dispatch exactly once. The next screenshot or typing-status
+  request recovered. A dropped read followed by HTTP 404 also recovered.
+- A separate 60-second test process served the built viewer HTML and
+  JavaScript over loopback during 6,498 native 4K waits. It recorded 1,625
+  matches, 1,625 rejected truncations, 1,624 cancellations and 1,624
+  timeouts. All 589 asset responses matched the files. The PID stayed
+  constant and sampled RSS peaked at 48 MiB before settling near 30 MiB.
+
+### Go+ hardware verification · 2026-12-26
+
+MCP v1.3.2, ARMv7, 3840 × 2160, Chrome viewer connected and the one-hour
+mouse jiggler active. Replaced only the server executable. Verified the
+running binary against the local build before and after the test.
+
+- **Decoder failures.** An isolated process on the Go+ passed the same
+  50,000 small and 256 4K fault rounds with the pinned ARM JPEG library.
+  The live server continued to handle real frames. Sanitizers ran on Linux
+  ARM64. Corrupt samples were never injected into the live viewer.
+- **Deadlines.** The ARMv7 test executable used simulated HID and a virtual
+  clock for changes at 1999, 2000 and 2001 ms. Only 1999 ms matched. A
+  real-time slow 4K comparison with 1.98 ms left returned the previous
+  validated frame at 2026 ms. On Windows, three no-change shortcuts with
+  those budgets timed out in 2002, 2002 and 2016 ms and preserved dispatch.
+- **Dialog trials.** In 20 measured Ctrl+O / Escape cycles, all 20 first
+  images matched the Open title and controls. 18 met the default settle
+  condition and two timed out. Median server wait was 1600 ms and p95 was
+  2005 ms. All 20 closures were verified. No action was replayed.
+- **Recovery.** A pinned client using the repository bridge recovered the
+  first read after restart in 928 ms, excluding downtime. Discarding the
+  first read response and expiring the session reproduced disconnect then
+  HTTP 404 for screenshot and typing status. Both recovered. Discarding
+  action replies before parsing produced one scratch tab, one 10-character
+  entry and one undo. A fresh instance of the older installed client also
+  passed a 4K wait. Its pre-restart session required reconnection.
+- **30-minute soak.** The background client issued 338 waits, including
+  56 deliberate disconnects. All 281 returned JPEGs decoded at 4K with
+  matching sizes and capture metadata. One overlapping wait reported
+  `comparison busy` and returned no image or capture ID. Background calls
+  paused during the rest of the dialog block. All 57 HTTPS viewer checks
+  passed. Chrome's four original connections stayed open. Viewer frame
+  rate was not measured. The server PID stayed constant with zero restarts.
+  Five-minute median RSS ranged from 41.9 to 43.3 MiB. Peak RSS was 49.25 MiB.
+
+The [dialog trials](mcp-screen-wait-v132-live.csv) pair each open with
+its Escape. The title and button columns report the mean absolute RGB
+difference from the verified reference. The [soak log](mcp-screen-wait-v132-soak.csv)
+uses seconds from the first request. A disconnect intentionally drops the
+response. A blank viewer column means no HTTP page check was scheduled.
+The [memory samples](mcp-screen-wait-v132-memory.csv) use the same time
+origin. RSS is resident memory for the server process. Reported wait
+time excludes network transfer, which is included in client time.
 
 ## Transport and restart tests
 
@@ -223,11 +319,11 @@ deliberate controls.
   process readings, not a per-comparison memory benchmark. No measurement
   of viewer frame rate, long-term reliability or concurrent user load was made.
 
-### Review targets
+### Client installation check
 
-Check native decoder cleanup after a partial read or longjmp, cancellation
-and corrupt tails. Keep byte equality scoped to validated in-call anchors.
-Review recovery against the server's finite POST responses and preserve the
-read allowlist and the rule against retrying actions. Verify external
-client packaging separately before deployment. No credentials, device
-addresses, screenshots or typing payloads are part of these result files.
+The installed Python bridge matched the repository copy. Its packaged
+launcher found all 21 tools with Memory Fabric enabled, returned a 4K
+screenshot and completed a 4K wait. Discovery and three consecutive crops
+used one TLS connection. After a discarded response and expiry of the
+test session, the next read recovered through a new handshake and tool
+discovery. See the [bridge setup](mcp-usage.md#optional-python-stdio-bridge).
