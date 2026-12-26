@@ -90,3 +90,73 @@ MCP_WAIT_TRIALS=1 go test -count=1 -v -run '^TestMCPWaitComparison$' ./service/a
 
 The opt-in test logs one CSV row per trial. Strip the Go test file and line
 prefix to compare it with the recorded data.
+
+## Go+ live results · 2026-12-25
+
+The Go+ ran `be8c13b` (MCP v1.3.0) with Memory Fabric enabled, a 3840 × 2160
+Windows desktop and a Canadian French keyboard layout. The client used an
+authenticated Streamable HTTP connection over the LAN. Only the server
+executable changed. The running executable matched the ARMv7 build before
+and after testing. [Live measurements](mcp-screen-wait-live.csv)
+
+### Ctrl+O in Windows Notepad
+
+Each trial started from a verified blank Notepad tab. One Ctrl+O opened the
+dialog. We compared its 640 × 176 lower-right region at (1180, 932) to a
+verified image of the Open and Cancel controls. An average absolute RGB
+difference below 2.3 levels per channel counted as a match. A matching
+crop establishes that these controls were visible. Other parts of the
+dialog could still be loading.
+
+| Observation | Ready on first call | First call median / p95 | Calls to ready | Median to ready | Total JPEG bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| P0 `detectChange`, default 150 ms | 0/10 | 542 / 589 ms | 20 | 1,161 ms | 167,450 |
+| P1.5 `change` | 3/10 | 710 / 867 ms | 17 | 1,260 ms | 207,449 |
+| P1.5 `settled` | 10/10 | 1,208 / 1,296 ms | 10 | 1,217 ms | 143,580 |
+| P0 `detectChange`, tuned 500 ms | 10/10 | 907 / 979 ms | 10 | 914 ms | 143,580 |
+
+The first three modes rotated across the same ten trials per mode. The 500 ms
+check ran separately after observing the dialog timing. All used the same
+server, quality 85 and two-second observation budget. Each incomplete first
+response triggered a 400 ms client pause and one fresh crop. This pause
+models client turnaround. Measured first-call time includes network transfer
+and MCP response parsing. Time to ready also includes local image checks and
+any follow-up. Focus checks, closing the dialog and verifying its dismissal
+are excluded. Nearest-rank p95 here is the slowest of ten trials.
+
+Compared with 150 ms, `settled` halved calls and saved 14.3% of JPEG bytes.
+Median time to ready increased by 55 ms. A tuned fixed delay was fastest
+for this repeatable task. The advantage of `settled` is that the client
+doesn't have to know that delay in advance. All ten `change` waits detected
+a difference, including seven intermediate images.
+
+### Full-screen limit
+
+**The two-second default was insufficient for full 4K settlement.**
+All four Ctrl+O trials returned a fresh frame with visible dialog controls
+and `changed:true`, but `status:"timed_out"` after two samples. The first
+trial was inspected visually. The next three used the crop check above.
+Each trial issued the shortcut once. No retry or duplicate dialog was
+observed. The hardware run did not instrument individual USB reports.
+
+With `timeoutMs:6000`, all three full-screen trials met the condition in
+three samples. End-to-end times were 3.66, 4.31 and 4.94 seconds. Both
+sets of full-screen trials transferred about 478 KB per image, compared
+with 14.4 KB for the settled crop. Prefer a known crop. For an unknown
+dialog location, allow a larger wait and a client deadline that also covers
+the baseline, dispatch and response transfer.
+
+### Other checks
+
+- All 12 standalone controls passed on a 320 × 180 region. Three delayed
+  pointer entries were detected. Three outside movements and three static
+  scenes timed out with no change as expected. Three already-still scenes
+  settled in a median 473 ms. The pointer moved 600 ms after starting
+  each motion trial.
+- A capture-relative File menu click returned the settled menu in 1.07 s.
+  Three test characters appeared exactly once. Typing with a wait took
+  784 ms. Undo restored the original zero-character count and the menu
+  was dismissed.
+- A fresh MCP session listed 21 tools including the read-only wait.
+  Existing session IDs expired on server restart. Refresh the connection
+  and rediscover tools if a client receives HTTP 404.
