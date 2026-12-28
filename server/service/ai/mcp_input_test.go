@@ -158,11 +158,27 @@ func TestMCPInputReadOnlyAndRevalidation(t *testing.T) {
 	}
 }
 
+func TestMCPInputStatusDuringHIDReset(t *testing.T) {
+	r := NewRemote()
+	r.keyboardLayoutPath = t.TempDir() + "/layout"
+	c := testControlClient(t, r)
+
+	// Keep the real reset locks held until the MCP call returns.
+	h := hid.GetHid()
+	h.Lock()
+	defer h.Unlock()
+	want := hid.GetPointerModeStatus()
+	s := readDiagnostic[InputStatusResult](t, c, "input_status", "{}")
+	if s.PointerMode != want.Mode || s.Switching != want.Switching || s.Degraded != want.Degraded {
+		t.Fatalf("status during reset: %+v, want %+v", s, want)
+	}
+}
+
 func TestMCPInputStatusRedaction(t *testing.T) {
 	out := &typingOutput{failAt: 1}
 	r, connect := typingSession(t, out)
-	r.mouseState = func() (hid.PointerModeStatus, [4]byte, bool) {
-		return hid.PointerModeStatus{Mode: hid.PointerModeSingleAbsolute, Degraded: true, Error: "secret-sample"}, [4]byte{}, false
+	r.pointerModeStatus = func() hid.PointerModeStatus {
+		return hid.PointerModeStatus{Mode: hid.PointerModeSingleAbsolute, Degraded: true, Error: "secret-sample"}
 	}
 	c := connect()
 	if p := typingCall(t, c, "type_text", `{"operationId":"dispatch","text":"secret-sample"}`, false); p.Reason != "dispatch_failed" {

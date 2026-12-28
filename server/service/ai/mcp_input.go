@@ -73,7 +73,8 @@ func registerInputDiagnostics(names map[string]struct{}, server *mcp.Server, rem
 		if err != nil {
 			return nil, InputStatusResult{}, err
 		}
-		status, _, _ := remote.mouseState()
+		// MouseState also reads coordinates under the lock held during USB reset.
+		status := remote.pointerModeStatus()
 		return nil, InputStatusResult{
 			KeyboardSettings: settings, PointerMode: status.Mode, Switching: status.Switching, Degraded: status.Degraded,
 			InputDiagnostics: remote.router.InputDiagnostics(status),

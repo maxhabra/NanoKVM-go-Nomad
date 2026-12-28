@@ -31,7 +31,8 @@ func (o *remoteRouteOutput) WriteTouchScreenReport(b []byte) error   { return o.
 
 func newTestRemote(output *remoteRouteOutput) *Remote {
 	return &Remote{
-		router: inputrouter.New(output, nil),
+		router:            inputrouter.New(output, nil),
+		pointerModeStatus: func() hid.PointerModeStatus { return hid.PointerModeStatus{Mode: hid.PointerModeAbsolute} },
 		mouseState: func() (hid.PointerModeStatus, [4]byte, bool) {
 			return hid.PointerModeStatus{Mode: hid.PointerModeAbsolute}, [4]byte{}, false
 		},

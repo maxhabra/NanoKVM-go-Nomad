@@ -18,6 +18,7 @@ type Remote struct {
 	typing             typingRegistry
 	keyboardLayoutPath string
 	router             *inputrouter.Router
+	pointerModeStatus  func() hid.PointerModeStatus
 	mouseState         func() (hid.PointerModeStatus, [4]byte, bool)
 	hidMu              sync.Mutex
 	lastPoint          *[4]byte // last successful MCP absolute target, protected by hidMu
@@ -27,6 +28,7 @@ func NewRemote() *Remote {
 	return &Remote{
 		keyboardLayoutPath: hid.KeyboardLayoutFile,
 		router:             inputrouter.GetRouter(),
+		pointerModeStatus:  hid.GetPointerModeStatus,
 		mouseState:         hid.GetHid().MouseState,
 	}
 }

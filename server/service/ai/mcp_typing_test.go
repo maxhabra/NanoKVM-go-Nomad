@@ -50,6 +50,7 @@ func typingSession(t *testing.T, output *typingOutput) (*Remote, func() *mcp.Cli
 func typingControllerSession(t *testing.T, output *typingOutput, bridge *memfabBridge, enabled func() (bool, error)) (*Remote, func() *mcp.ClientSession) {
 	t.Helper()
 	remote := &Remote{router: inputrouter.New(output, nil), keyboardLayoutPath: filepath.Join(t.TempDir(), "layout")}
+	remote.pointerModeStatus = hid.GetPointerModeStatus
 	remote.mouseState = func() (hid.PointerModeStatus, [4]byte, bool) {
 		return hid.PointerModeStatus{Mode: hid.PointerModeAbsolute}, [4]byte{}, false
 	}
