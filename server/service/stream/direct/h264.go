@@ -36,10 +36,8 @@ func Connect(c *gin.Context) {
 	_ = ws.SetReadDeadline(time.Time{})
 
 	client := streamer.addClient(ws, c.Query("resume"))
-	if client == nil {
-		return
-	}
 	defer streamer.removeClient(ws)
+	defer client.Stop()
 
 	for {
 		kind, data, err := ws.ReadMessage()
@@ -48,9 +46,7 @@ func Connect(c *gin.Context) {
 			return
 		}
 		if kind == websocket.TextMessage && string(data) == "heartbeat" {
-			if err := client.WriteMessage(websocket.TextMessage, data); err != nil {
-				return
-			}
+			client.QueueMessage(websocket.TextMessage, data)
 		}
 	}
 }

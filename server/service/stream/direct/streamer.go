@@ -1,8 +1,6 @@
 package direct
 
 import (
-	"bytes"
-	"encoding/binary"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -34,22 +32,14 @@ func newStreamer() *Streamer {
 
 func (s *Streamer) addClient(ws *websocket.Conn, resume string) *stream.DirectClient {
 	client := stream.NewDirectClient(ws)
-	replayFailed := false
 
 	s.mutex.Lock()
+	if stream.IsKnownVideoStatus(s.videoStatus) {
+		client.QueueVideoStatus(s.videoStatus)
+	}
 	s.clients[ws] = client
 	s.updateClientSnapshotLocked()
-	if stream.IsKnownVideoStatus(s.videoStatus) {
-		if err := client.WriteVideoStatus(s.videoStatus); err != nil {
-			log.Debugf("failed to replay h264 video status to %s: %v", ws.RemoteAddr(), err)
-			replayFailed = true
-		}
-	}
 	s.mutex.Unlock()
-	if replayFailed {
-		s.removeClient(ws)
-		return nil
-	}
 
 	if stream.JoinVideoMode(common.STREAM_TYPE_H264_DIRECT, resume) {
 		common.GetKvmVision().ForceIDR()
@@ -143,10 +133,7 @@ func (s *Streamer) run() {
 
 		timestamp := time.Since(startTime).Microseconds()
 
-		if err := s.send(clients, isKeyFrame, timestamp, data); err != nil {
-			continue
-		}
-
+		stream.BroadcastDirectFrame(clients, isKeyFrame, timestamp, data)
 		stream.GetFrameRateCounter().Update()
 	}
 }
@@ -154,54 +141,13 @@ func (s *Streamer) run() {
 func (s *Streamer) updateStatus(videoStatus int) {
 	newStatus := stream.NormalizeVideoStatus(videoStatus, config.GetHDMICaptureEnabled())
 
-	failedClients := make([]*websocket.Conn, 0)
 	s.mutex.Lock()
-	if s.videoStatus != newStatus {
-		s.videoStatus = newStatus
-		for ws, client := range s.clients {
-			if err := client.WriteVideoStatus(newStatus); err != nil {
-				log.Debugf("failed to send h264 video status to %s: %v", ws.RemoteAddr(), err)
-				failedClients = append(failedClients, ws)
-			}
-		}
+	defer s.mutex.Unlock()
+	if s.videoStatus == newStatus {
+		return
 	}
-	s.mutex.Unlock()
-
-	for _, ws := range failedClients {
-		s.removeClient(ws)
+	s.videoStatus = newStatus
+	for _, client := range s.clients {
+		client.QueueVideoStatus(newStatus)
 	}
-}
-
-func (s *Streamer) send(clients []*stream.DirectClient, isKeyFrame byte, timestamp int64, data []byte) error {
-	buf := stream.BufferPool.Get().(*bytes.Buffer)
-	defer stream.BufferPool.Put(buf)
-
-	buf.Reset()
-
-	if err := buf.WriteByte(isKeyFrame); err != nil {
-		log.Errorf("failed to write keyframe flag: %s", err)
-		return err
-	}
-
-	tsBytes := make([]byte, 8)
-	binary.LittleEndian.PutUint64(tsBytes, uint64(timestamp))
-	if _, err := buf.Write(tsBytes); err != nil {
-		log.Errorf("failed to write timestamp: %s", err)
-		return err
-	}
-
-	if _, err := buf.Write(data); err != nil {
-		log.Errorf("failed to write h264 data: %s", err)
-		return err
-	}
-
-	for _, client := range clients {
-		if err := client.WriteMessage(websocket.BinaryMessage, buf.Bytes()); err != nil {
-			log.Errorf("failed to write message to client %s: %s.", client.RemoteAddr(), err)
-
-			s.removeClient(client.Connection())
-		}
-	}
-
-	return nil
 }
