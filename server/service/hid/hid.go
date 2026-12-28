@@ -104,6 +104,9 @@ func (h *Hid) openEndpointsNoLock() error {
 	// During a rebuild the new marker is installed before the manager commits.
 	mode := readPointerModeFile(h.pointerModeFile)
 	for _, item := range endpoints {
+		if item.endpoint.file != nil {
+			continue
+		}
 		if (item.path == HID1 && !mode.SupportsRelative()) || (item.path == HID2 && mode == PointerModeSingleRelative) {
 			continue
 		}
@@ -142,13 +145,15 @@ func closeFileWithoutSync(file *hidFile) {
 	*file = nil
 }
 
+// Open fills missing endpoints when a viewer joins. Only a gadget rebuild
+// should close shared handles and discard the last absolute report.
 func (h *Hid) Open() {
 	h.kbMutex.Lock()
 	defer h.kbMutex.Unlock()
 	h.mouseMutex.Lock()
 	defer h.mouseMutex.Unlock()
 
-	h.OpenNoLock()
+	_ = h.openEndpointsNoLock()
 }
 
 func (h *Hid) Close() {

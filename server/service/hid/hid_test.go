@@ -771,6 +771,43 @@ func TestHIDWriteRecoversAfterTimeoutReopenFailure(t *testing.T) {
 	}
 }
 
+func TestViewerOpenPreservesAbsoluteReport(t *testing.T) {
+	for _, buttons := range []byte{0, 1} {
+		t.Run(fmt.Sprintf("buttons=%d", buttons), func(t *testing.T) {
+			keyboard, mouse := &fakeHIDFile{}, &fakeHIDFile{}
+			opener := &fakeHIDOpener{t: t, results: []fakeHIDOpenResult{
+				{file: mouse}, {file: keyboard},
+			}}
+			h := &Hid{
+				pointerModeFile:     filepath.Join(t.TempDir(), "usb.hid2_mode"),
+				pointerModeStatusFn: fixedPointerModeStatus(PointerModeSingleAbsolute),
+				openFileFn:          opener.open,
+			}
+			// MCP can position the pointer before the first viewer connects.
+			report := []byte{AbsoluteReportIDMouse, buttons, 1, 2, 3, 4, 0}
+			if err := h.WriteAbsoluteMouseReport(report); err != nil {
+				t.Fatal(err)
+			}
+			h.Open()
+			h.Open()
+			if len(opener.paths) != 2 || opener.paths[0] != HID2 || opener.paths[1] != HID0 ||
+				mouse.closeCalls != 0 || keyboard.closeCalls != 0 {
+				t.Fatalf("viewer reopened active endpoints: %v", opener.paths)
+			}
+			_, point, ready := h.MouseState()
+			if point != [4]byte{1, 2, 3, 4} || ready != (buttons == 0) {
+				t.Fatalf("after viewer join: point=%v ready=%v", point, ready)
+			}
+			if err := h.ReleaseAllInputs(); err != nil {
+				t.Fatal(err)
+			}
+			if len(mouse.writes) != 1+int(buttons) || !bytes.Equal(mouse.writes[len(mouse.writes)-1], []byte{AbsoluteReportIDMouse, 0, 1, 2, 3, 4, 0}) {
+				t.Fatalf("unexpected reports after global release: %v", mouse.writes)
+			}
+		})
+	}
+}
+
 func TestHIDOpenAndCloseResetTimeoutStreaks(t *testing.T) {
 	oldKeyboard := &fakeHIDFile{}
 	oldRelativeMouse := &fakeHIDFile{}
@@ -797,7 +834,11 @@ func TestHIDOpenAndCloseResetTimeoutStreaks(t *testing.T) {
 		},
 	}
 
+	h.lastAbsoluteReport = [7]byte{AbsoluteReportIDMouse, 0, 1, 2, 3, 4, 0}
 	h.OpenNoLock()
+	if h.lastAbsoluteReport != [7]byte{} {
+		t.Fatal("stale absolute report survived gadget reopen")
+	}
 
 	if h.g0.file != newKeyboard || h.g1.file != nil || h.g2.file != newAbsolutePointer {
 		t.Fatalf("open files = [%T %T %T], want replacement handles", h.g0.file, h.g1.file, h.g2.file)
