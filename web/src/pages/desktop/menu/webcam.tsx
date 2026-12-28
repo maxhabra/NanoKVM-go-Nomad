@@ -12,7 +12,7 @@ import { MenuItem } from '@/components/menu-item.tsx';
 import { cameraFrameStream, webcamFrames } from './webcam-frames';
 import { sendWebcam, type WebcamReport } from './webcam-sender';
 
-type Status = 'off' | 'starting' | 'calibrating' | 'waiting' | 'sharing';
+type Status = 'off' | 'recovering' | 'starting' | 'calibrating' | 'waiting' | 'sharing';
 
 function cameraError(err: unknown): string {
   if (err instanceof DOMException && err.name === 'NotAllowedError')
@@ -26,17 +26,17 @@ export function useWebcamShare() {
   const [status, setStatus] = useState<Status>('off');
   const [diagnostics, setDiagnostics] = useState('');
   const [enabled, setEnabled] = useState(false);
+  const [online, setOnline] = useState(navigator.onLine);
   const [error, setError] = useState('');
-  const finish = useRef<((reason?: string) => void) | null>(null);
+  const finish = useRef<((reason?: string, interrupted?: boolean) => void) | null>(null);
   const recovery = useRef(new CaptureResume());
-  const activeTrack = useRef<MediaStreamTrack | null>(null);
   const stop = useCallback(() => {
     recovery.current.cancel();
-    finish.current?.();
+    if (finish.current) finish.current();
+    else setStatus('off');
   }, []);
   const interrupt = useCallback(() => {
-    recovery.current.remember(activeTrack.current);
-    finish.current?.();
+    finish.current?.('', true);
   }, []);
 
   useEffect(() => {
@@ -62,16 +62,23 @@ export function useWebcamShare() {
       }
       if (state === 'open') void refresh();
     });
+    const offline = () => {
+      setOnline(false);
+      interrupt();
+    };
+    const reconnect = () => setOnline(true);
     window.addEventListener(WEBCAM_CHANGED, refresh);
     window.addEventListener('focus', refresh);
-    window.addEventListener('offline', interrupt);
+    window.addEventListener('offline', offline);
+    window.addEventListener('online', reconnect);
     window.addEventListener('pagehide', stop);
     return () => {
       current = false;
       unsubscribe();
       window.removeEventListener(WEBCAM_CHANGED, refresh);
       window.removeEventListener('focus', refresh);
-      window.removeEventListener('offline', interrupt);
+      window.removeEventListener('offline', offline);
+      window.removeEventListener('online', reconnect);
       window.removeEventListener('pagehide', stop);
       stop();
     };
@@ -84,14 +91,15 @@ export function useWebcamShare() {
       let frames: ReturnType<typeof webcamFrames> | undefined;
       let media: MediaStream | undefined;
       let stopSender: (() => void) | undefined;
-      function end(reason = '') {
+      let published: MediaStreamTrack | undefined;
+      function end(reason = '', interrupted = false) {
         if (finish.current !== end) return;
         finish.current = null;
-        activeTrack.current = null;
+        if (interrupted && published) recovery.current.remember(published);
         stopSender?.();
         media?.getTracks().forEach((track) => track.stop());
         frames?.close();
-        setStatus('off');
+        setStatus(interrupted && published ? 'recovering' : 'off');
         setError(reason);
         if (reason) onError?.(reason);
       }
@@ -118,17 +126,17 @@ export function useWebcamShare() {
           return;
         }
         const track = media.getVideoTracks()[0];
-        activeTrack.current = track;
         track.onended = () => end('The camera disconnected.');
         const stream = cameraFrameStream(track);
         const url = getBaseUrl('ws') + '/api/stream/webcam';
         const report = (message: WebcamReport) => {
           if (finish.current !== end) return;
           if ('error' in message) {
-            // The webcam socket can close before the control socket.
-            if (message.interrupted) recovery.current.remember(track);
-            end(message.error);
+            end(message.error, message.interrupted);
           } else {
+            // Only an accepted publisher can arm recovery. A failed socket
+            // handshake on the replacement must not start a retry loop.
+            published = track;
             setDiagnostics(message.sample);
             setStatus(message.status);
           }
@@ -165,11 +173,22 @@ export function useWebcamShare() {
       if (!client.isReconnecting) stop();
       return;
     }
-    if (!client.isConnected) return;
-    void recovery.current.take('camera').then((id) => {
-      if (id && client.isConnected) void start(id);
-    });
-  }, [enabled, start, stop]);
+    // The webcam socket can close while the control socket stays open.
+    // Give a simultaneous control outage time to reach its normal reconnect path.
+    if (status !== 'recovering' || !online || !client.isConnected) return;
+    let current = true;
+    const timer = setTimeout(async () => {
+      if (!client.isConnected || !navigator.onLine) return;
+      const id = await recovery.current.take('camera');
+      if (!current) return;
+      if (id && client.isConnected && navigator.onLine) void start(id);
+      else setStatus('off');
+    }, 1000);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [enabled, online, start, status, stop]);
 
   return {
     status,
@@ -189,6 +208,7 @@ export function Webcam({ share }: { share: ReturnType<typeof useWebcamShare> }) 
   const active = share.status !== 'off';
   const labels = {
     off: '',
+    recovering: t('screen.reconnecting'),
     starting: '',
     calibrating: 'Calibrating',
     waiting: 'Ready',
@@ -198,7 +218,7 @@ export function Webcam({ share }: { share: ReturnType<typeof useWebcamShare> }) 
     share.status === 'calibrating' || share.status === 'waiting' || share.status === 'sharing';
   const statusText = hasCapture
     ? [labels[share.status], share.diagnostics].filter(Boolean).join(' · ')
-    : '';
+    : labels[share.status];
   const [open, setOpen] = useState(false);
   const [listing, setListing] = useState(false);
   const [listError, setListError] = useState('');
@@ -294,7 +314,7 @@ export function Webcam({ share }: { share: ReturnType<typeof useWebcamShare> }) 
             </select>
           </div>
           <div aria-live="polite" className="text-xs text-neutral-400 empty:hidden">
-            {listError || share.error || statusText}
+            {listError || (share.status === 'off' && share.error) || statusText}
           </div>
         </div>
       }
