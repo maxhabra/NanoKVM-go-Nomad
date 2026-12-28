@@ -98,12 +98,9 @@ export const Webrtc = ({ codec }: { codec: 'h264' | 'h265' }) => {
             setIsPlaying(update.isPlaying);
             setIsLoading(false);
           },
-          track(track) {
+          video: videoElement,
+          audioTrack(track) {
             const stream = new MediaStream([track]);
-            if (track.kind === 'video') {
-              if (videoElement) videoElement.srcObject = stream;
-              return;
-            }
             const attemptedVolume = volumeRef.current;
             void attachAudioStream(audioElement, stream, attemptedVolume).then((result) => {
               if (signal.aborted || result !== 'blocked') return;

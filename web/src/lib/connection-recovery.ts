@@ -8,6 +8,7 @@ export interface ConnectionAttempt {
   signal: AbortSignal;
   resuming: boolean;
   ready(): void;
+  waitForVideo(): void;
   fail(reason: string): void;
   closed(event: { code: number }): void;
   heartbeat(send: () => void, requireReply?: boolean): void;
@@ -42,7 +43,8 @@ export function maintainConnection(
     let lastProbe = Date.now();
     let awaiting = false;
     let expectReply = false;
-    const startup = setTimeout(() => fail('startup timeout'), 20000);
+    const startWatchdog = () => setTimeout(() => fail('startup timeout'), 20000);
+    let startup = startWatchdog();
 
     signal.addEventListener('abort', () => {
       clearTimeout(startup);
@@ -97,6 +99,15 @@ export function maintainConnection(
       signal,
       resuming: interruptedAt !== undefined,
       ready,
+      waitForVideo() {
+        // HDMI woke before this attempt ever produced a frame.
+        if (signal.aborted) return;
+        clearTimeout(stable);
+        stable = undefined;
+        clearTimeout(startup);
+        startup = startWatchdog();
+        recovering(true);
+      },
       fail,
       closed(event) {
         if (signal.aborted) return;

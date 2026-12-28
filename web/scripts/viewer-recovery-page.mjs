@@ -36,7 +36,7 @@ const track = canvas.captureStream(10).getVideoTracks()[0];
 const element = document.querySelector('video');
 const frames = () => element.getVideoPlaybackQuality().totalVideoFrames;
 
-function attachSyntheticPeer(socket, signal) {
+function attachSyntheticPeer(socket, signal, withholdVideo) {
   const peers = {};
   signal.addEventListener('abort', () => Object.values(peers).forEach((peer) => peer.close()));
   socket.addEventListener('message', async (event) => {
@@ -49,7 +49,15 @@ function attachSyntheticPeer(socket, signal) {
     }
     if (op !== 'offer') return;
     const peer = (peers[kind] = new Native({ iceServers: [] }));
-    if (kind === 'video') peer.addTrack(track);
+    if (kind === 'video') {
+      const sender = peer.addTrack(track);
+      if (withholdVideo) {
+        await sender.replaceTrack(null);
+        peer.onconnectionstatechange = () => {
+          if (peer.connectionState === 'connected') stalledAt = Date.now();
+        };
+      }
+    }
     await peer.setRemoteDescription(JSON.parse(message.data));
     if (kind === 'video') peer.getTransceivers()[0].setCodecPreferences(codecs);
     await peer.setLocalDescription(await peer.createAnswer());
@@ -66,7 +74,9 @@ function attachSyntheticPeer(socket, signal) {
   });
 }
 
-let videos = 0,
+let attempts = 0,
+  stalledAt = 0,
+  videos = 0,
   inputs = 0,
   videoUp = false;
 async function advancing() {
@@ -88,17 +98,17 @@ async function run() {
     (attempt) => {
       const resume = attempt.resuming ? '1' : '';
       const socket = codec === 'h264' ? webrtcH264(resume) : webrtcH265(resume);
-      attachSyntheticPeer(socket, attempt.signal);
+      attachSyntheticPeer(socket, attempt.signal, ++attempts === 2);
       attempt.signal.addEventListener('abort', () => {
         videoUp = false;
+        element.srcObject = null;
       });
       openWebrtcSession(attempt, {
         socket,
         registerAudioTransport: () => () => {},
         status() {},
-        track(t) {
-          if (t.kind === 'video') element.srcObject = new MediaStream([t]);
-        },
+        video: element,
+        audioTrack() {},
         connected() {
           videos++;
           videoUp = true;
@@ -110,7 +120,13 @@ async function run() {
   await advancing();
   await command('video');
   await until(() => !videoUp);
+  // Keep ICE and signaling healthy, but never deliver media on this retry.
+  await until(() => stalledAt);
+  await wait(12000);
+  log(codec, 'connected without media', frames(), 'frames, ready', videoUp);
+  if (frames() || videoUp || !client.isConnected) throw Error('Recovered without video');
   await advancing();
+  if (attempts !== 3) throw Error('Missing first-frame timeout');
   if (inputs !== 1 || videos !== 2) throw Error('Duplicate or collateral disconnect');
   await command('input');
   await until(() => !client.isConnected);

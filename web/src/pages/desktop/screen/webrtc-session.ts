@@ -11,7 +11,8 @@ import {
 interface Session {
   socket: w3cwebsocket;
   registerAudioTransport: (peer: RTCPeerConnection, sender: RTCRtpSender) => () => void;
-  track: (track: MediaStreamTrack) => void;
+  video: HTMLVideoElement | null;
+  audioTrack: (track: MediaStreamTrack) => void;
   status: (update: VideoStatusUpdate) => void;
   connected: () => void;
 }
@@ -34,6 +35,18 @@ export function openWebrtcSession(attempt: ConnectionAttempt, session: Session) 
     } catch {
       fail('signaling send');
     }
+  }
+
+  let hasFrame = false;
+  let expectsVideo = true;
+  let ready = false;
+
+  function checkReady() {
+    if (signal.aborted || ready || video.peer.connectionState !== 'connected') return;
+    if (expectsVideo && !hasFrame) return;
+    ready = true;
+    attempt.ready();
+    session.connected();
   }
 
   function createPeer(kind: 'video' | 'audio') {
@@ -79,14 +92,33 @@ export function openWebrtcSession(attempt: ConnectionAttempt, session: Session) 
         clearTimeout(grace);
         grace = undefined;
         audioRestarted = false;
-        if (kind === 'video') {
-          attempt.ready();
-          session.connected();
-        }
+        if (kind === 'video') checkReady();
       }
     };
     peer.ontrack = ({ track }) => {
-      if (!signal.aborted && track.kind === kind) session.track(track);
+      if (signal.aborted || track.kind !== kind) return;
+      if (kind === 'audio') return session.audioTrack(track);
+      const element = session.video;
+      if (!element) return;
+      const stream = new MediaStream([track]);
+      // ICE and ontrack can both succeed before any video has decoded.
+      // loadeddata also works when a background tab isn't painting frames.
+      element.addEventListener(
+        'loadeddata',
+        () => {
+          if (
+            element.srcObject !== stream ||
+            element.readyState < 2 ||
+            !element.videoWidth ||
+            !element.videoHeight
+          )
+            return;
+          hasFrame = true;
+          checkReady();
+        },
+        { signal, once: true }
+      );
+      element.srcObject = stream;
     };
     peer.onicecandidate = ({ candidate }) => {
       if (candidate) send(kind + '-candidate', JSON.stringify(candidate));
@@ -153,7 +185,18 @@ export function openWebrtcSession(attempt: ConnectionAttempt, session: Session) 
     if (!msg) return;
     if (msg.event === 'heartbeat') return attempt.acknowledge();
     const status = parseVideoStatusUpdate(msg);
-    if (status) return session.status(status);
+    if (status) {
+      session.status(status);
+      // Allow wake input with no HDMI signal. If that status was cached,
+      // returning to normal must still wait for this attempt's first frame.
+      if (status.isPlaying && !expectsVideo && ready && !hasFrame) {
+        ready = false;
+        attempt.waitForVideo();
+      }
+      expectsVideo = status.isPlaying;
+      checkReady();
+      return;
+    }
     if (!msg.data) return;
     try {
       const payload = JSON.parse(msg.data);

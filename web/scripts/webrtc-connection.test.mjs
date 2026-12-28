@@ -139,6 +139,7 @@ function environment() {
       }
     },
     WebSocket: Socket,
+    MediaStream: class {},
     setTimeout(callback, delay) {
       timers.set(++timerId, { callback, at: now + delay });
       return timerId;
@@ -231,7 +232,9 @@ function mountWebrtc(codec) {
     },
     scope
   );
-  component.Webrtc({ codec });
+  const tree = component.Webrtc({ codec });
+  const element = new EventTarget();
+  tree.props.children.props.children[0].props.children.props.ref.current = element;
   const cleanups = hooks.effects.map((effect) => effect());
   return {
     failed: () => values.get(atoms.webrtcConnectionFailedAtom),
@@ -242,8 +245,14 @@ function mountWebrtc(codec) {
       peers[index].connectionState = state;
       peers[index].onconnectionstatechange();
     },
-    receiveStatus(status) {
-      sockets[0].onmessage({
+    element,
+    frame(index = 0) {
+      peers[index].ontrack({ track: { kind: 'video' } });
+      Object.assign(element, { readyState: 2, videoWidth: 1280, videoHeight: 720 });
+      element.dispatchEvent(new Event('loadeddata'));
+    },
+    receiveStatus(status, index = 0) {
+      sockets[index].onmessage({
         data: JSON.stringify({ event: 'video-status', data: String(status) })
       });
     },
@@ -267,6 +276,7 @@ for (const codec of ['h264', 'h265']) {
 
   test(`${codec}: an established connection cancels the timeout`, () => {
     const screen = mountWebrtc(codec);
+    screen.frame(); // Media and transport events may arrive in either order.
     screen.connect('connected');
     screen.advance(10000);
     assert.equal(screen.failed(), false);
@@ -287,6 +297,8 @@ for (const codec of ['h264', 'h265']) {
     screen.advance(10000);
     assert.equal(screen.failed(), true);
     screen.connect('connected');
+    assert.equal(screen.failed(), true);
+    screen.frame();
     assert.equal(screen.failed(), false);
     screen.cleanup();
   });
@@ -376,6 +388,62 @@ test('reconnection notice persists through bandwidth and video failure warnings'
 });
 
 for (const codec of ['h264', 'h265']) {
+  test(codec + ' keeps retrying until the connected replacement has a current frame', () => {
+    const s = mountWebrtc(codec);
+    s.connect('connected');
+    s.frame();
+    s.sockets[0].close();
+    s.advance(1000);
+    const socket = s.sockets[1];
+    socket.open();
+    s.receiveStatus(types.VideoStatus.Normal, 1);
+    s.connect('connected', 2);
+    s.peers[2].ontrack({ track: { kind: 'video' } });
+    s.element.dispatchEvent(new Event('playing'));
+    for (let i = 0; i < 2; i++) {
+      socket.receive({ event: 'heartbeat', data: '' });
+      assert.equal(s.retrying(), true);
+      s.advance(10000);
+    }
+    assert.equal(s.peers[2].connectionState, 'closed');
+    s.advance(2000);
+    assert.equal(s.sockets.length, 3);
+    s.connect('connected', 4);
+    s.frame(2); // Stale callback from the timed-out attempt.
+    assert.equal(s.retrying(), true);
+    s.frame(4);
+    assert.equal(s.retrying(), false);
+    s.advance(21000);
+    assert.equal(s.sockets.length, 3);
+    s.cleanup();
+    assert.equal(s.timers.size, 0);
+  });
+
+  test(codec + ' allows HDMI wake but re-arms the first-frame timeout on normal status', () => {
+    const s = mountWebrtc(codec);
+    s.sockets[0].close();
+    s.advance(1000);
+    s.receiveStatus(types.VideoStatus.NoImage, 1);
+    s.connect('connected', 2);
+    s.advance(30000);
+    assert.equal(s.retrying(), false);
+    assert.equal(s.sockets.length, 2);
+    s.receiveStatus(types.VideoStatus.Normal, 1);
+    assert.equal(s.retrying(), true);
+    s.advance(10000);
+    s.receiveStatus(types.VideoStatus.Normal, 1);
+    s.advance(11000);
+    assert.equal(s.sockets.length, 3);
+    s.connect('connected', 4);
+    s.receiveStatus(types.VideoStatus.NoImage, 2);
+    assert.equal(s.retrying(), false);
+    s.receiveStatus(types.VideoStatus.Normal, 2);
+    s.frame(4);
+    assert.equal(s.retrying(), false);
+    s.cleanup();
+    assert.equal(s.timers.size, 0);
+  });
+
   test(codec + ' retries once per failure, closes both peers and drops stale events', () => {
     const s = mountWebrtc(codec);
     s.connect('connected');
@@ -396,6 +464,7 @@ for (const codec of ['h264', 'h265']) {
     s.advance(1000);
     assert.equal(s.peers.length, 4);
     s.connect('connected', 2);
+    s.frame(2);
     s.sockets[0].close(4001);
     s.connect('failed', 1);
     assert.equal(s.reloads(), 0);
@@ -417,6 +486,7 @@ for (const codec of ['h264', 'h265']) {
       const socket = s.sockets[1];
       socket.open();
       s.connect('connected', 2);
+      s.frame(2);
       for (let i = 0; i < 12; i++) {
         socket.receive({ event: 'heartbeat', data: '' });
         s.advance(10000);
@@ -697,6 +767,7 @@ for (const codec of ['h264', 'h265']) {
       const s = mountWebrtc(codec);
       s.sockets[0].open();
       s.connect('connected');
+      s.frame();
       let restarts = 0;
       const audio = s.peers[1];
       audio.signalingState = 'stable';

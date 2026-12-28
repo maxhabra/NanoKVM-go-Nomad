@@ -94,7 +94,10 @@ hub.on('request', (request) => {
   const socket = request.accept(null, request.origin);
   socket.on('error', (error) => log(error.message));
   if (control) input = socket;
-  else signaling = socket;
+  else {
+    signaling = socket;
+    socket.sendUTF(JSON.stringify({ event: 'video-status', data: '1' }));
+  }
   socket.on('message', (message) => {
     if (silent.has(socket)) return;
     // Relay offers/candidates to the test peer in the page and answers back
@@ -102,7 +105,7 @@ hub.on('request', (request) => {
     if (!control) socket.sendUTF(message.utf8Data);
     else if (message.binaryData[0] === 0)
       socket.sendUTF(JSON.stringify({ type: 'heartbeat', data: '' }));
-    else received.push(message.binaryData[1]);
+    else if (message.binaryData[0] !== 5) received.push(message.binaryData[1]); // Viewer hello
   });
 });
 const profile = await mkdtemp(join(tmpdir(), 'nomad-viewer-'));
@@ -129,7 +132,7 @@ browser.stderr.on('data', (data) => {
 });
 browser.on('error', fail);
 browser.once('exit', () => fail(Error('Chrome exited early')));
-const timeout = setTimeout(() => fail(Error('Recovery timed out')), 95000);
+const timeout = setTimeout(() => fail(Error('Recovery timed out')), 125000);
 try {
   await promise;
   log(codec, 'passed');
