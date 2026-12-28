@@ -80,32 +80,58 @@ func (r *Remote) pressKeys(ctx context.Context, keys []string, hold time.Duratio
 	return r.router.RouteVirtualKeyboardSession(aiSession, keyUpReport)
 }
 
+// The router can block after lockInput succeeds. Check each movement or
+// wheel step under its dispatch lock, including split reports.
+func (r *Remote) routeMotion(ctx context.Context, report []byte, target *[4]byte, check func() error) error {
+	err := r.router.RouteCheckedPointer(aiSession, report, func() error {
+		if check != nil {
+			if err := check(); err != nil {
+				return err
+			}
+		}
+		return ctx.Err()
+	})
+	// Cancellation before dispatch leaves the previous target valid.
+	if err == nil {
+		r.lastPoint = target
+	} else if err != ctx.Err() {
+		r.lastPoint = nil
+	}
+	return err
+}
+
 func (r *Remote) MoveAbsolute(x, y float64) error {
+	return r.moveAbsolute(context.Background(), x, y)
+}
+
+func (r *Remote) moveAbsolute(ctx context.Context, x, y float64) error {
 	point := absolutePoint(x, y)
-	r.hidMu.Lock()
+	if err := r.lockInput(ctx, false); err != nil {
+		return err
+	}
 	defer r.hidMu.Unlock()
 	defer r.releaseInput()
 
-	r.lastPoint = nil
-	if err := r.router.RouteVirtualPointerSession(aiSession, buildPointerReport(&point, 0, 0)); err != nil {
-		return err
-	}
-	r.lastPoint = &point
-	return nil
+	return r.routeMotion(ctx, buildPointerReport(&point, 0, 0), &point, nil)
 }
 
 func (r *Remote) MoveRelative(deltaX int, deltaY int) error {
+	return r.moveRelative(context.Background(), deltaX, deltaY)
+}
+
+func (r *Remote) moveRelative(ctx context.Context, deltaX int, deltaY int) error {
 	reports, err := buildRelativeMoveReports(deltaX, deltaY)
 	if err != nil || len(reports) == 0 {
 		return err
 	}
-	r.hidMu.Lock()
+	if err := r.lockInput(ctx, false); err != nil {
+		return err
+	}
 	defer r.hidMu.Unlock()
 	defer r.releaseInput()
 
-	r.lastPoint = nil
 	for _, report := range reports {
-		if err := r.router.RouteVirtualPointerSession(aiSession, report); err != nil {
+		if err := r.routeMotion(ctx, report, nil, nil); err != nil {
 			return err
 		}
 	}
@@ -192,29 +218,34 @@ func (r *Remote) clickChecked(ctx context.Context, target *[4]byte, button strin
 }
 
 func (r *Remote) Scroll(deltaY int) error {
+	return r.scroll(context.Background(), deltaY)
+}
+
+func (r *Remote) scroll(ctx context.Context, deltaY int) error {
 	if deltaY == 0 {
 		return nil
 	}
 	if reportsForDelta(deltaY) > maxRelativeMouseReports {
 		return fmt.Errorf("scroll exceeds %d reports", maxRelativeMouseReports)
 	}
-	r.hidMu.Lock()
+	if err := r.lockInput(ctx, false); err != nil {
+		return err
+	}
 	defer r.hidMu.Unlock()
 
 	target, check, err := r.currentPointer()
-	r.lastPoint = nil
 	if err != nil {
+		r.lastPoint = nil
 		return err
 	}
 	defer r.releaseInput()
 	for deltaY != 0 {
 		wheel := clampInt(deltaY, -127, 127)
 		report := buildPointerReport(target, 0, wheel)
-		if err := r.router.RouteCheckedPointer(aiSession, report, check); err != nil {
+		if err := r.routeMotion(ctx, report, target, check); err != nil {
 			return err
 		}
 		deltaY -= wheel
 	}
-	r.lastPoint = target
 	return nil
 }

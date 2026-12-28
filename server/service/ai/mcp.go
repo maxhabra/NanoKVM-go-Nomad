@@ -384,11 +384,11 @@ func moveMouseHandler(remote *Remote, limiter *toolRateLimiter) mcp.ToolHandlerF
 			if err != nil {
 				return nil, ToolOKResult{}, err
 			}
-			if err := remote.MoveAbsolute(x, y); err != nil {
+			if err := remote.moveAbsolute(ctx, x, y); err != nil {
 				return nil, ToolOKResult{}, err
 			}
 		case "relative":
-			if err := remote.MoveRelative(input.DeltaX, input.DeltaY); err != nil {
+			if err := remote.moveRelative(ctx, input.DeltaX, input.DeltaY); err != nil {
 				return nil, ToolOKResult{}, err
 			}
 		default:
@@ -475,12 +475,12 @@ func clickMouseHandler(remote *Remote, limiter *toolRateLimiter) mcp.ToolHandler
 }
 
 func scrollMouseHandler(remote *Remote, limiter *toolRateLimiter) mcp.ToolHandlerFor[ScrollMouseParams, ToolOKResult] {
-	return func(_ context.Context, _ *mcp.CallToolRequest, input ScrollMouseParams) (*mcp.CallToolResult, ToolOKResult, error) {
+	return func(ctx context.Context, _ *mcp.CallToolRequest, input ScrollMouseParams) (*mcp.CallToolResult, ToolOKResult, error) {
 		if err := checkRate(limiter, "scroll_mouse"); err != nil {
 			return nil, ToolOKResult{}, err
 		}
 
-		if err := remote.Scroll(input.DeltaY); err != nil {
+		if err := remote.scroll(ctx, input.DeltaY); err != nil {
 			return nil, ToolOKResult{}, err
 		}
 		return nil, ToolOKResult{OK: true}, nil

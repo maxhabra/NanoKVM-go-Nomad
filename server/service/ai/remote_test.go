@@ -3,6 +3,7 @@ package ai
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -170,6 +171,69 @@ func TestScrollStopsWhenPointerMovesBetweenReports(t *testing.T) {
 	err := remote.Scroll(128)
 	if err == nil || remote.lastPoint != nil || !reflect.DeepEqual(output.writes, [][]byte{{1, 0, 0, 0, 0, 0, 127}}) {
 		t.Fatalf("stale scroll: err=%v writes=%v", err, output.writes)
+	}
+}
+
+func TestCanceledMouseBehindPaste(t *testing.T) {
+	for _, action := range []string{"absolute", "relative", "scroll"} {
+		t.Run(action, func(t *testing.T) {
+			out := &remoteRouteOutput{}
+			r := newTestRemote(out)
+			point := absolutePoint(0.25, 0.5)
+			r.lastPoint = &point
+			r.mouseState = func() (hid.PointerModeStatus, [4]byte, bool) {
+				return hid.PointerModeStatus{Mode: hid.PointerModeSingleAbsolute}, point, true
+			}
+
+			// Keep the paste lock held until the request is canceled.
+			r.hidMu.Lock()
+			ctx, cancel := context.WithCancel(t.Context())
+			started := make(chan struct{})
+			done := make(chan error, 1)
+			go func() {
+				close(started)
+				if action == "scroll" {
+					_, _, err := scrollMouseHandler(r, nil)(ctx, nil, ScrollMouseParams{DeltaY: 1})
+					done <- err
+					return
+				}
+				_, _, err := moveMouseHandler(r, nil)(ctx, nil, MoveMouseParams{
+					Mode: action, CoordinateSpace: "source", X: 1, Y: 1, DeltaX: 10,
+				})
+				done <- err
+			}()
+			<-started
+			cancel()
+			r.hidMu.Unlock()
+			if err := <-done; !errors.Is(err, context.Canceled) || len(out.writes) != 0 || r.lastPoint != &point {
+				t.Fatalf("err=%v writes=%v target=%v", err, out.writes, r.lastPoint)
+			}
+		})
+	}
+}
+
+func TestScrollCancellationAtDispatch(t *testing.T) {
+	for _, steps := range []int{0, 1} {
+		out := &remoteRouteOutput{}
+		r := newTestRemote(out)
+		point := absolutePoint(0.25, 0.5)
+		r.lastPoint = &point
+		ctx, cancel := context.WithCancel(t.Context())
+		// First sample selects the endpoint, subsequent samples run under
+		// the router lock just before each wheel report.
+		samples := 0
+		r.mouseState = func() (hid.PointerModeStatus, [4]byte, bool) {
+			samples++
+			if samples == steps+2 {
+				cancel()
+			}
+			return hid.PointerModeStatus{Mode: hid.PointerModeSingleAbsolute}, point, true
+		}
+		_, _, err := scrollMouseHandler(r, nil)(ctx, nil, ScrollMouseParams{DeltaY: 128})
+		cancel()
+		if !errors.Is(err, context.Canceled) || len(out.writes) != steps || r.lastPoint != &point {
+			t.Fatalf("after %d steps: err=%v writes=%v target=%v", steps, err, out.writes, r.lastPoint)
+		}
 	}
 }
 
