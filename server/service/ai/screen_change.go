@@ -42,12 +42,10 @@ func beforeInput(ctx context.Context, limiter *toolRateLimiter, o *ObservationPa
 	if !frame.OK || ctx.Err() != nil {
 		return nil, fmt.Errorf("cannot capture baseline: %s. No input was sent", frame.Message)
 	}
-	if o.WaitFor != "" {
-		if err := validateWaitFrame(ctx, frame, data); err != nil {
-			return nil, fmt.Errorf("invalid baseline: %w. No input was sent", err)
-		}
+	if err := validateWaitFrame(ctx, frame, data); err != nil {
+		return nil, fmt.Errorf("invalid baseline: %w. No input was sent", err)
 	}
-	return &screenBaseline{frame: frame, jpeg: data, validated: o.WaitFor != ""}, nil
+	return &screenBaseline{frame: frame, jpeg: data, validated: true}, nil
 }
 
 // The first sample may be the only frame available on timeout. Validate it

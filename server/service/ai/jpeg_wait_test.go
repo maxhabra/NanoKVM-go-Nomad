@@ -97,21 +97,28 @@ func TestWaitJPEGValidation(t *testing.T) {
 	}
 }
 
-func TestWaitTruncatedBaselineBlocksDispatch(t *testing.T) {
-	f := newObservationTest(t, nil)
-	data := dialogJPEG(t, 0)
-	data = data[:len(data)-60]
-	if err := checkJPEG(data, 320, 180); err != nil {
+func TestTruncatedBaselineBlocksDispatch(t *testing.T) {
+	good := dialogJPEG(t, 0)
+	bad := good[:len(good)-60]
+	if err := checkJPEG(bad, 320, 180); err != nil {
 		t.Fatal("fixture must have a valid header")
 	}
-	captureSnapshot = func(context.Context, SnapshotRequest) (SnapshotHeader, []byte, error) {
-		h := successfulSnapshotHeader(len(data))
-		h.Width, h.Height = 320, 180
-		return h, data, nil
-	}
-	f.call(t, "press_keys", `{"keys":["KeyO"],"observe":{"waitFor":"settled"}}`, true)
-	if len(f.output.writes) != 0 {
-		t.Fatal("input on truncated baseline")
+	for _, observe := range []string{`{"waitFor":"settled"}`, `{"detectChange":true}`} {
+		t.Run(observe, func(t *testing.T) {
+			f := newObservationTest(t, nil)
+			captures := 0
+			captureSnapshot = func(context.Context, SnapshotRequest) (SnapshotHeader, []byte, error) {
+				captures++
+				if captures == 1 {
+					return waitSample(bad, 1) // Declared length matches the corrupt payload.
+				}
+				return waitSample(good, 2)
+			}
+			f.call(t, "press_keys", `{"keys":["KeyO"],"observe":`+observe+`}`, true)
+			if len(f.output.writes) != 0 || captures != 1 {
+				t.Fatalf("corrupt baseline: writes=%v captures=%d", f.output.writes, captures)
+			}
+		})
 	}
 }
 

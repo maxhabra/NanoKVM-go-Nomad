@@ -335,12 +335,12 @@ func TestCaptureSourceMismatch(t *testing.T) {
 
 func TestScreenChangePreservesInputAfterTimeout(t *testing.T) {
 	f := newObservationTest(t, nil)
-	capture := captureSnapshot
-	captureSnapshot = func(ctx context.Context, in SnapshotRequest) (SnapshotHeader, []byte, error) {
+	baseline := dialogJPEG(t, 0)
+	captureSnapshot = func(context.Context, SnapshotRequest) (SnapshotHeader, []byte, error) {
 		if len(f.output.writes) > 0 {
 			return snapshotContextFailure(context.DeadlineExceeded)
 		}
-		return capture(ctx, in)
+		return waitSample(baseline, 1)
 	}
 	result := f.call(t, "type_text", `{"text":"a","delayMs":1,"observe":{"delayMs":0,"detectChange":true}}`, false)
 	if observationResult(t, result).OK || len(f.output.writes) != 2 || result.StructuredContent.(map[string]any)["typed"] != float64(1) {
