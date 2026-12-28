@@ -20,6 +20,7 @@ import (
 const maxRuntimeSeconds = math.MaxInt32 * 3600 // Preserve the full legacy range of whole hours.
 const idleInterval = 60 * time.Second
 const nudgeDuration = 100 * time.Millisecond
+const nudgeSlack = 25 * time.Millisecond // Go+ timer callbacks can wake about 10 ms late.
 const configFile = "/etc/kvm/mouse-jiggler"
 
 var GetJiggler = sync.OnceValue(func() *Jiggler {
@@ -297,6 +298,11 @@ func (j *Jiggler) advanceLocked(now time.Time) {
 
 	since := j.idleSince
 	j.resetIdleLocked(now)
+	// Leave room for a late return callback. Expiry always wins.
+	returnAt := time.Now().Add(nudgeDuration)
+	if end := j.config.deadline(); !end.IsZero() && end.Sub(returnAt) < nudgeSlack {
+		return
+	}
 	out, back := nudgeReports(j.config.Mode, hid.GetPointerModeStatus().Mode)
 	if out == nil {
 		return
@@ -306,7 +312,7 @@ func (j *Jiggler) advanceLocked(now time.Time) {
 		return
 	}
 	j.returnReport = back
-	j.moveAt = now.Add(nudgeDuration)
+	j.moveAt = returnAt
 }
 
 func (j *Jiggler) scheduleLocked() {

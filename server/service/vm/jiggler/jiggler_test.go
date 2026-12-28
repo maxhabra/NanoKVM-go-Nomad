@@ -77,6 +77,35 @@ func TestIdleAndRandomDelay(t *testing.T) {
 	}
 }
 
+func TestNudgeMustFinishBeforeExpiry(t *testing.T) {
+	for _, tc := range []struct {
+		ms   int64
+		want int
+	}{{60050, 0}, {60100, 0}, {60107, 0}, {60124, 0}, {60125, 2}, {60150, 2}} {
+		t.Run(fmt.Sprintf("%dms", tc.ms), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				output := &testOutput{}
+				router := inputrouter.New(output, nil)
+				j := load(filepath.Join(t.TempDir(), "jiggler"), router, func() time.Duration { return 0 })
+				start := time.Now()
+				if _, err := j.Start(tc.ms); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Duration(tc.ms)*time.Millisecond + time.Second)
+				synctest.Wait()
+				if j.config.StartedAt != 0 || len(output.moves) != tc.want {
+					t.Fatalf("expected expiry with %d reports, got %v", tc.want, output.moves)
+				}
+				for i, at := range output.moves {
+					if at.Sub(start) != time.Minute+time.Duration(i)*100*time.Millisecond {
+						t.Fatalf("unexpected nudge timing: %v", output.moves)
+					}
+				}
+			})
+		})
+	}
+}
+
 func TestInputCancelsPendingMovement(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
