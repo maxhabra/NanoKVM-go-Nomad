@@ -51,11 +51,24 @@ func TestWaitDetectorParity(t *testing.T) {
 		b := waitJPEG(t, src)
 		frame := testFrame(w, h)
 		base := screenBaseline{frame: frame, jpeg: a}
+		left, err := decodeRGB(t.Context(), a, w, h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		right, err := decodeRGB(t.Context(), b, w, h)
+		if err != nil {
+			t.Fatal(err)
+		}
 		for _, r := range []ScreenshotParams{{}, {X: x, Y: y, W: 1, H: 1}, {X: rng.IntN(12), Y: rng.IntN(12), W: w / 2, H: h / 2}, {X: 3, Y: 7, W: w, H: h}} {
-			ref := base.compare(t.Context(), frame, b, r, false)
+			region := image.Rect(0, 0, w, h)
+			if r.W > 0 {
+				region = region.Intersect(image.Rect(r.X, r.Y, r.X+r.W, r.Y+r.H))
+			}
+			ref := compareRGB(t.Context(), left, right, w, region)
+			ratio := base.compare(t.Context(), frame, b, r, false)
 			got := base.compare(t.Context(), frame, b, r, true)
-			if ref.Error != "" || got.Error != "" || ref.Detected != got.Detected {
-				t.Fatalf("case %d region %+v: count=%+v wait=%+v", i, r, ref, got)
+			if ref.Error != "" || *ratio != *ref || got.Error != "" || ref.Detected != got.Detected {
+				t.Fatalf("case %d region %+v: reference=%+v ratio=%+v wait=%+v", i, r, ref, ratio, got)
 			}
 		}
 	}
@@ -164,7 +177,7 @@ func BenchmarkWait4K(b *testing.B) {
 		wait, identical, validated bool
 	}{
 		{"original_equal", false, true, false}, {"new_equal", true, true, true},
-		{"new_first_equal", true, true, false}, {"original_change", false, false, false}, {"new_change", true, false, false},
+		{"new_first_equal", true, true, false}, {"ratio_change", false, false, false}, {"new_change", true, false, false},
 		{"new_change_validated", true, false, true},
 	} {
 		b.Run(test.name, func(b *testing.B) {
@@ -285,6 +298,58 @@ func TestWaitEveryTruncation(t *testing.T) {
 		}
 		if d := base.compare(t.Context(), frame, b, ScreenshotParams{}, true); !d.Detected || d.Error != "" {
 			t.Fatalf("failed recovery after %d bytes: %+v", n, d)
+		}
+	}
+}
+
+func TestRatio4K(t *testing.T) {
+	if !acceleratedJPEG {
+		t.Skip("native streaming ratio")
+	}
+	a, same, late := waitColor4K(t)
+	frame := testFrame(3840, 2160)
+	base := screenBaseline{frame: frame, jpeg: a, validated: true}
+	for _, tc := range []struct {
+		data []byte
+		hits int
+	}{{same, 0}, {late, 16 * 16}} {
+		d := base.compare(t.Context(), frame, tc.data, ScreenshotParams{}, false)
+		if d.Error != "" || d.Detected != (tc.hits > 0) || d.ChangedPixelRatio != float64(tc.hits)/(3840*2160) {
+			t.Fatal(d)
+		}
+	}
+
+	// An early match must not stop the count in later columns or rows.
+	a, b := wait4K(t)
+	base.jpeg = a
+	d := base.compare(t.Context(), frame, b, ScreenshotParams{}, false)
+	if d.Error != "" || !d.Detected || d.ChangedPixelRatio != float64(1680*1110)/(3840*2160) {
+		t.Fatal(d)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+	defer cancel()
+	if d := base.compare(ctx, frame, b, ScreenshotParams{}, false); *d != (ScreenChange{Error: context.DeadlineExceeded.Error()}) {
+		t.Fatalf("deadline: %+v", d)
+	}
+}
+
+func TestRatioTails(t *testing.T) {
+	a, b := dialogJPEG(t, 0), dialogJPEG(t, 4)
+	frame := testFrame(320, 180)
+	// Both entropy streams must be complete even below a small ROI.
+	crop := ScreenshotParams{X: 3, Y: 5, W: 19, H: 11}
+	for _, tc := range []struct {
+		left, right []byte
+		want        string
+	}{
+		{a[:len(a)-60], b, "invalid baseline JPEG"},
+		{a, b[:len(b)-60], "invalid observation JPEG"},
+		{a[:50], a[:50], "invalid baseline JPEG"},
+		{a, nil, "invalid observation JPEG"},
+	} {
+		base := screenBaseline{frame: frame, jpeg: tc.left}
+		if d := base.compare(t.Context(), frame, tc.right, crop, false); *d != (ScreenChange{Error: tc.want}) {
+			t.Fatalf("want %q, got %+v", tc.want, d)
 		}
 	}
 }

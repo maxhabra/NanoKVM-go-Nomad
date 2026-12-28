@@ -35,9 +35,9 @@ func BenchmarkWaitColor4K(b *testing.B) {
 		wait    bool
 		changed bool
 	}{
-		{"original_same_pixels", same, false, false},
+		{"ratio_same_pixels", same, false, false},
 		{"wait_same_pixels", same, true, false},
-		{"original_bottom_right", late, false, true},
+		{"ratio_bottom_right", late, false, true},
 		{"wait_bottom_right", late, true, true},
 	} {
 		b.Run(tc.name, func(b *testing.B) {

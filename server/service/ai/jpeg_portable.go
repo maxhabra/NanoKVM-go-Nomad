@@ -64,3 +64,18 @@ func waitDifference(ctx context.Context, a, b []byte, w, h int, region image.Rec
 	diff := compareRGB(ctx, left, right, w, region)
 	return diff.Detected, ctx.Err()
 }
+
+func ratioDifference(ctx context.Context, a, b []byte, w, h int, region image.Rectangle, equal bool) *ScreenChange {
+	left, err := decodeRGB(ctx, a, w, h)
+	if err != nil {
+		return &ScreenChange{Error: "invalid baseline JPEG"}
+	}
+	if equal {
+		return &ScreenChange{}
+	}
+	right, err := decodeRGB(ctx, b, w, h)
+	if err != nil {
+		return &ScreenChange{Error: "invalid observation JPEG"}
+	}
+	return compareRGB(ctx, left, right, w, region)
+}

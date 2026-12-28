@@ -10,6 +10,7 @@
 struct wait_error {
     struct jpeg_error_mgr base;
     jmp_buf *escape;
+    int failed;
 };
 
 struct wait_decoder {
@@ -20,6 +21,7 @@ struct wait_decoder {
 
 static void fail_wait(j_common_ptr c) {
     struct wait_error *error = (struct wait_error *)c->err;
+    error->failed = 1;
     longjmp(*error->escape, 1);
 }
 
@@ -46,11 +48,12 @@ static int begin_wait(struct wait_decoder *d, jmp_buf *escape,
 // the requested region, not JPEG alignment padding. Only two rows are live.
 static int scan_wait(struct wait_decoder d[2], unsigned char *a, size_t na,
                      unsigned char *b, size_t nb, int w, int h,
-                     int x, int y, int rw, int rh, int anchor_validated, uint32_t *cancelled) {
+                     int x, int y, int rw, int rh, int anchor_validated,
+                     uint32_t *hits, uint32_t *cancelled) {
     jmp_buf escape;
-    if (setjmp(escape)) return -1;
-    if (!begin_wait(&d[0], &escape, a, na, w, h) ||
-        (b && !begin_wait(&d[1], &escape, b, nb, w, h))) return -1;
+    if (setjmp(escape)) return d[1].error.failed ? -2 : -1;
+    if (!begin_wait(&d[0], &escape, a, na, w, h)) return -1;
+    if (b && !begin_wait(&d[1], &escape, b, nb, w, h)) return -2;
 
     int cols = (rw + 7) / 8;
     int threshold = rw*rh < 24 ? rw*rh : 24;
@@ -58,10 +61,10 @@ static int scan_wait(struct wait_decoder d[2], unsigned char *a, size_t na,
     unsigned char *tiles = (*d[0].input.mem->alloc_small)((j_common_ptr)&d[0].input, JPOOL_IMAGE, 2*cols);
     memset(tiles, 0, 2*cols);
     int changed = 0;
-    for (int row = 0; b && !changed && row < y+rh; ++row) {
+    for (int row = 0; b && (hits || !changed) && row < y+rh; ++row) {
         if ((row % 16) == 0 && __atomic_load_n(cancelled, __ATOMIC_RELAXED)) return -1;
         for (int j = 0; j < 2; ++j) {
-            if (jpeg_read_scanlines(&d[j].input, &d[j].row, 1) != 1) return -1;
+            if (jpeg_read_scanlines(&d[j].input, &d[j].row, 1) != 1) return -(j+1);
         }
         if (row < y) continue;
         int dy = row-y;
@@ -78,10 +81,12 @@ static int scan_wait(struct wait_decoder d[2], unsigned char *a, size_t na,
         if (dy%8 == 7 || dy+1 == rh) {
             int previous = 0;
             for (int i = 0; i < cols; ++i) {
+                // Count each tile once, including the partial last row.
+                if (hits) *hits += current[i];
                 int count = current[i] + above[i];
                 if (count + previous >= threshold) {
                     changed = 1;
-                    break;
+                    if (!hits) break;
                 }
                 previous = count;
             }
@@ -90,7 +95,7 @@ static int scan_wait(struct wait_decoder d[2], unsigned char *a, size_t na,
     // A validated anchor is immutable within this wait. Once we stop
     // counting, only the new sample still needs its tail checked. The
     // outer scope destroys the partially read decoder too.
-    int first = (b && anchor_validated) ? 1 : 0;
+    int first = (b && anchor_validated && !hits) ? 1 : 0;
     for (int j = first; j < (b ? 2 : 1); ++j) {
         // We still need to validate the entropy data in every remaining
         // MCU. Skipping to the very end can bypass that work in libjpeg.
@@ -102,18 +107,19 @@ static int scan_wait(struct wait_decoder d[2], unsigned char *a, size_t na,
             // Bound cancellation latency on a slow 4K decoder. Keep the
             // batch aligned to complete 4:2:0 MCU rows.
             if (n > 64) n = 64;
-            if (jpeg_skip_scanlines(in, n) != n) return -1;
+            if (jpeg_skip_scanlines(in, n) != n) return -(j+1);
         }
         if (__atomic_load_n(cancelled, __ATOMIC_RELAXED)) return -1;
         if (in->output_scanline < in->output_height &&
-            jpeg_read_scanlines(in, &d[j].row, 1) != 1) return -1;
-        if (!jpeg_finish_decompress(in) || d[j].error.base.num_warnings) return -1;
+            jpeg_read_scanlines(in, &d[j].row, 1) != 1) return -(j+1);
+        if (!jpeg_finish_decompress(in) || d[j].error.base.num_warnings) return -(j+1);
     }
     return changed;
 }
 
 int wait_jpeg_diff(unsigned char *a, size_t na, unsigned char *b, size_t nb,
-                   int w, int h, int x, int y, int rw, int rh, int anchor_validated, uint32_t *cancelled) {
+                   int w, int h, int x, int y, int rw, int rh, int anchor_validated,
+                   uint32_t *hits, uint32_t *cancelled) {
     if (!a || !na || (b && !nb) || !cancelled ||
         __atomic_load_n(cancelled, __ATOMIC_RELAXED)) return -1;
     if (w <= 0 || h <= 0 || (int64_t)w*h > 4096*2160 || x < 0 || y < 0 ||
@@ -121,7 +127,8 @@ int wait_jpeg_diff(unsigned char *a, size_t na, unsigned char *b, size_t nb,
     // The decoder state must outlive the frame containing setjmp, and
     // libjpeg must never jump across the Go/C boundary.
     struct wait_decoder d[2] = {0};
-    int result = scan_wait(d, a, na, b, nb, w, h, x, y, rw, rh, anchor_validated, cancelled);
+    if (hits) *hits = 0;
+    int result = scan_wait(d, a, na, b, nb, w, h, x, y, rw, rh, anchor_validated, hits, cancelled);
     for (int i = 0; i < 2; ++i) {
         if (d[i].input.mem) jpeg_destroy_decompress(&d[i].input);
     }

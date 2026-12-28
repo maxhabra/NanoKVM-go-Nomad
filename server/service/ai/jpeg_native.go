@@ -123,10 +123,30 @@ func cropJPEG(ctx context.Context, data []byte, r image.Rectangle, quality int) 
 }
 
 func waitDifference(ctx context.Context, a, b []byte, w, h int, region image.Rectangle, equal, anchorValidated bool) (bool, error) {
+	return streamDifference(ctx, a, b, w, h, region, equal, anchorValidated, nil)
+}
+
+func ratioDifference(ctx context.Context, a, b []byte, w, h int, region image.Rectangle, equal bool) *ScreenChange {
+	var hits C.uint32_t
+	// Ratios require a full count and validation of both JPEG tails.
+	detected, err := streamDifference(ctx, a, b, w, h, region, equal, false, &hits)
+	if err != nil {
+		return &ScreenChange{Error: err.Error()}
+	}
+	return &ScreenChange{Detected: detected, ChangedPixelRatio: float64(hits) / float64(region.Dx()*region.Dy())}
+}
+
+func streamDifference(ctx context.Context, a, b []byte, w, h int, region image.Rectangle, equal, anchorValidated bool, hits *C.uint32_t) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
 	if len(a) == 0 || len(b) == 0 {
+		if hits != nil {
+			if len(a) == 0 {
+				return false, fmt.Errorf("invalid baseline JPEG")
+			}
+			return false, fmt.Errorf("invalid observation JPEG")
+		}
 		return false, fmt.Errorf("empty comparison JPEG")
 	}
 	if equal {
@@ -144,11 +164,17 @@ func waitDifference(ctx context.Context, a, b []byte, w, h int, region image.Rec
 	result := C.wait_jpeg_diff((*C.uchar)(unsafe.Pointer(unsafe.SliceData(a))), C.size_t(len(a)),
 		(*C.uchar)(unsafe.Pointer(unsafe.SliceData(b))), C.size_t(len(b)), C.int(w), C.int(h),
 		C.int(region.Min.X), C.int(region.Min.Y), C.int(region.Dx()), C.int(region.Dy()),
-		validated, (*C.uint32_t)(unsafe.Pointer(&cancelled)))
+		validated, hits, (*C.uint32_t)(unsafe.Pointer(&cancelled)))
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
 	if result < 0 {
+		if hits != nil {
+			if result == -2 {
+				return false, fmt.Errorf("invalid observation JPEG")
+			}
+			return false, fmt.Errorf("invalid baseline JPEG")
+		}
 		return false, fmt.Errorf("invalid or unsupported comparison JPEG")
 	}
 	return result == 1, nil

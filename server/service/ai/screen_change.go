@@ -109,18 +109,7 @@ func (b *screenBaseline) compare(ctx context.Context, after ScreenshotResult, da
 		return &ScreenChange{Detected: detected}
 	}
 	// detectChange promises a ratio over the entire requested rectangle.
-	left, err := decodeRGB(ctx, b.jpeg, a.Width, a.Height)
-	if err != nil {
-		return &ScreenChange{Error: "invalid baseline JPEG"}
-	}
-	if equal {
-		return &ScreenChange{}
-	}
-	right, err := decodeRGB(ctx, data, a.Width, a.Height)
-	if err != nil {
-		return &ScreenChange{Error: "invalid observation JPEG"}
-	}
-	return compareRGB(ctx, left, right, a.Width, region)
+	return ratioDifference(ctx, b.jpeg, data, a.Width, a.Height, region, equal)
 }
 
 // Count high-contrast changes in 8x8 tiles. A sliding 2x2 group avoids
