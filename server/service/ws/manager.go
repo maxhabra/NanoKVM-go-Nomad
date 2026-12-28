@@ -30,6 +30,36 @@ func (m *Manager) AddClient(ws *websocket.Conn, client *Client) {
 	m.clients[ws] = client
 }
 
+// claimViewer runs before reading the first heartbeat or HID report. A chain
+// of fast retries waits for its immediate predecessor, never under the lock.
+func (m *Manager) claimViewer(c *Client, id [16]byte, generation uint32) bool {
+	if id == [16]byte{} || generation == 0 {
+		return false
+	}
+	m.mutex.Lock()
+	var previous *Client
+	for _, other := range m.clients {
+		if other.viewerID == id && (previous == nil || other.generation > previous.generation) {
+			previous = other
+		}
+	}
+	if previous != nil && previous.generation >= generation {
+		m.mutex.Unlock()
+		return false
+	}
+	c.viewerID, c.generation = id, generation
+	m.mutex.Unlock()
+
+	if previous != nil {
+		// Let Start finish any in-flight dispatch and release its session.
+		// Calling Client.Close here could release before the final write.
+		previous.retired.Store(true)
+		_ = previous.ws.Close()
+		<-previous.done
+	}
+	return !c.retired.Load()
+}
+
 func (m *Manager) RemoveClient(ws *websocket.Conn) {
 	m.mutex.Lock()
 	defer m.mutex.Unlock()

@@ -106,6 +106,7 @@ function environment() {
   }
   const scope = {
     AbortController,
+    crypto: globalThis.crypto,
     Uint8Array,
     ArrayBuffer,
     Date: class extends Date {
@@ -454,7 +455,7 @@ test('input retries through long outages with a cap, then resets after stable su
   }
   const ws = sockets.at(-1);
   ws.open();
-  assert.deepEqual(ws.sent, [new Uint8Array([0, 1])]);
+  assert.deepEqual(ws.sent.slice(1), [new Uint8Array([0, 1])]);
   advance(45000); // legacy input endpoint, no acknowledgements
   assert.equal(client.isConnected, true);
   ws.close();
@@ -523,7 +524,7 @@ test('two simulated hours without input or picture changes do not recycle health
   assert.equal(s.retrying(), false);
   assert.equal(s.failed(), false);
   assert.equal(video.sent.length, 721);
-  assert.equal(input.sent.length, 721);
+  assert.equal(input.sent.length, 722); // One viewer hello, then the same probes.
   s.client.close();
   s.cleanup();
   assert.equal(s.timers.size, 0);
@@ -627,6 +628,31 @@ test('input recovery preserves volume and does not repeat capture or jiggler sta
   render();
   assert.deepEqual(calls, ['volume', 'mic', 'webcam', 'jiggler']);
   client.close();
+});
+
+test('input retries identify the same viewer before the first probe and never reuse another tab', () => {
+  const a = environment();
+  const other = environment();
+  for (const s of [a, other]) {
+    s.client.connect();
+    s.sockets[0].open();
+  }
+  const [hello, probe] = a.sockets[0].sent;
+  assert.equal(hello.length, 21);
+  assert.equal(hello[0], 5);
+  assert.deepEqual(probe, new Uint8Array([0, 1]));
+  assert.notDeepEqual(hello.slice(1, 17), other.sockets[0].sent[0].slice(1, 17));
+  a.sockets[0].receive({ type: 'heartbeat' });
+  a.advance(21000); // Miss a reply, then reconnect.
+  a.sockets[1].open();
+  const [retry, nextProbe] = a.sockets[1].sent;
+  assert.deepEqual(retry.slice(0, 17), hello.slice(0, 17));
+  assert.equal(new DataView(hello.buffer).getUint32(17), 1);
+  assert.equal(new DataView(retry.buffer).getUint32(17), 2);
+  assert.deepEqual(nextProbe, probe);
+  assert.equal(a.client.isConnected, false);
+  a.client.close();
+  other.client.close();
 });
 
 test('input replacement must answer its first probe if the appliance already supports replies', () => {

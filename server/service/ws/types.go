@@ -17,6 +17,11 @@ type Manager struct {
 type Client struct {
 	ws                  *websocket.Conn
 	inputSession        inputrouter.SessionID
+	router              *inputrouter.Router
+	viewerID            [16]byte // protected by Manager.mutex
+	generation          uint32   // protected by Manager.mutex
+	retired             atomic.Bool
+	done                chan struct{}
 	legacySequence      uint32
 	captureDebugEnabled atomic.Bool
 	debugStop           chan struct{}

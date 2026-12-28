@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"os"
@@ -21,6 +22,7 @@ const (
 	MouseEvent
 	InputRouterEvent
 	InputCaptureDebugEvent
+	ViewerHello
 	maxInputWebSocketMessageSize  = 64 * 1024
 	inputCaptureDebugPollInterval = 250 * time.Millisecond
 )
@@ -28,18 +30,22 @@ const (
 var nextInputSession atomic.Uint64
 
 func NewClient(ws *websocket.Conn) *Client {
-	client := &Client{
+	hid.GetHid().Open()
+	return newInputClient(ws, inputrouter.GetRouter())
+}
+
+func newInputClient(ws *websocket.Conn, router *inputrouter.Router) *Client {
+	return &Client{
+		router:       router,
+		done:         make(chan struct{}),
 		ws:           ws,
 		inputSession: inputrouter.SessionID(nextInputSession.Add(1)),
 		debugStop:    make(chan struct{}),
 	}
-
-	hid.GetHid().Open()
-
-	return client
 }
 
 func (c *Client) Start() {
+	defer close(c.done)
 	defer c.Close()
 	go c.watchConnection()
 	if err := c.Read(); errors.Is(err, os.ErrDeadlineExceeded) {
@@ -55,16 +61,29 @@ func (c *Client) read(pongTimeout time.Duration) error {
 	c.ws.SetReadLimit(maxInputWebSocketMessageSize)
 	_ = c.ws.SetReadDeadline(time.Time{})
 
+	first := true
 	for {
 		_, data, err := c.ws.ReadMessage()
 		if err != nil {
 			return err
 		}
 
+		if c.retired.Load() {
+			return nil
+		}
 		if len(data) == 0 {
 			log.Debug("ignore empty websocket message")
 			continue
 		}
+		if data[0] == ViewerHello {
+			// Optional first message only. Legacy viewers remain independent.
+			if !first || len(data) != 21 || !GetManager().claimViewer(c, [16]byte(data[1:17]), binary.BigEndian.Uint32(data[17:])) {
+				return nil
+			}
+			first = false
+			continue
+		}
+		first = false
 		switch data[0] {
 		case Heartbeat:
 			// Legacy clients send [0] and expect no response. [0,1] opts
@@ -91,14 +110,14 @@ func (c *Client) read(pongTimeout time.Duration) error {
 		case MouseEvent:
 			c.RouteLegacyPointer(data[1:])
 		case InputRouterEvent:
-			if err := inputrouter.GetRouter().RouteSession(c.inputSession, data[1:]); err != nil {
+			if err := c.router.RouteSession(c.inputSession, data[1:]); err != nil {
 				log.Debugf("input router rejected frame: %s", err)
 			}
 		case InputCaptureDebugEvent:
 			if !c.captureDebugEnabled.Load() {
 				continue
 			}
-			if err := inputrouter.GetRouter().RecordBrowserCapture(c.inputSession, data[1:]); err != nil {
+			if err := c.router.RecordBrowserCapture(c.inputSession, data[1:]); err != nil {
 				log.Debugf("input router rejected browser capture: %s", err)
 			}
 		}
@@ -106,7 +125,7 @@ func (c *Client) read(pongTimeout time.Duration) error {
 }
 
 func (c *Client) syncInputCaptureDebug() {
-	enabled := inputrouter.GetRouter().Traces().StreamSubscribers() > 0
+	enabled := c.router.Traces().StreamSubscribers() > 0
 	if enabled == c.captureDebugEnabled.Load() {
 		return
 	}
@@ -165,7 +184,7 @@ func (c *Client) Close() {
 			close(c.debugStop)
 		}
 		_ = c.ws.Close()
-		if err := inputrouter.GetRouter().ReleaseSession(c.inputSession, "websocket disconnected"); err != nil {
+		if err := c.router.ReleaseSession(c.inputSession, "websocket disconnected"); err != nil {
 			log.Debugf("release input router state: %s", err)
 		}
 
@@ -184,7 +203,7 @@ func (c *Client) CloseWithMessage(message []byte) {
 
 func (c *Client) RouteLegacyKeyboard(report []byte) {
 	c.legacySequence++
-	err := inputrouter.GetRouter().RouteLegacyKeyboardSession(
+	err := c.router.RouteLegacyKeyboardSession(
 		c.inputSession,
 		report,
 		c.legacySequence,
@@ -197,7 +216,7 @@ func (c *Client) RouteLegacyKeyboard(report []byte) {
 
 func (c *Client) RouteLegacyPointer(report []byte) {
 	c.legacySequence++
-	err := inputrouter.GetRouter().RouteLegacyPointerSession(
+	err := c.router.RouteLegacyPointerSession(
 		c.inputSession,
 		report,
 		c.legacySequence,
