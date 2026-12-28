@@ -213,7 +213,7 @@ func (m captureMapping) checkSource(ctx context.Context, b *screenBaseline) erro
 			return nil
 		}
 	} else {
-		h, _, err := portalCaptureSize.probe(ctx, 30)
+		h, _, err := portalCaptureSize.probe(ctx, 30, defaultSnapshotTimeout)
 		if err == nil && h.OK && h.SessionID == m.vin && h.Width == m.sourceW && h.Height == m.sourceH {
 			return nil
 		}

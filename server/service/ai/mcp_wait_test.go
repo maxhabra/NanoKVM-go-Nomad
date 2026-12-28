@@ -248,3 +248,47 @@ func TestMCPWaitBudget(t *testing.T) {
 		}
 	})
 }
+
+func TestMCPWaitProbeTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		condition string
+		elapsed   int64
+		samples   int
+	}{
+		{"change", 1100, 2},
+		{"settled", 1300, 4},
+	} {
+		t.Run(tc.condition, func(t *testing.T) {
+			f := newObservationTest(t, nil)
+			waitFrames(t, f, func(i int) int {
+				if tc.condition == "change" && i > 0 {
+					return 1
+				}
+				return 0
+			})
+			capture := captureSnapshot
+			synctest.Test(t, func(t *testing.T) {
+				probes := 0
+				captureSnapshot = func(ctx context.Context, req SnapshotRequest) (SnapshotHeader, []byte, error) {
+					if req.W == 0 {
+						probes++
+						deadline, _ := ctx.Deadline()
+						if got, want := snapshotTimeoutMS(req), int(time.Until(deadline).Milliseconds()); got != want {
+							t.Errorf("probe timeout = %d ms, remaining = %d ms", got, want)
+						}
+						if probes == 2 {
+							time.Sleep(time.Second)
+							return SnapshotHeader{RetCode: -13}, nil, nil
+						}
+					}
+					return capture(ctx, req)
+				}
+				input := ScreenshotParams{W: 16, H: 16, TimeoutMS: new(5000)}
+				_, out := waitForScreen(t.Context(), nil, input, tc.condition, nil)
+				if !out.OK || out.Wait.Status != "met" || out.Wait.Samples != tc.samples || out.Wait.ElapsedMS != tc.elapsed {
+					t.Fatalf("wait after missed probe: %+v", out.Wait)
+				}
+			})
+		})
+	}
+}

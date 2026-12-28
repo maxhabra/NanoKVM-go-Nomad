@@ -85,8 +85,14 @@ func waitForScreen(ctx context.Context, limiter *toolRateLimiter, input Screensh
 		input.TimeoutMS = new(max(1, int(deadline.Sub(now).Milliseconds())))
 		frame, data := takeScreenshot(ctx, input)
 		if !frame.OK {
-			if ctx.Err() != nil || frame.RetCode == -13 {
+			if ctx.Err() != nil {
 				break
+			}
+			if frame.RetCode == -13 {
+				// A capture can time out before the wait does. Keep the last
+				// verified frame, but don't count the gap as a quiet period.
+				quietSince = time.Time{}
+				continue
 			}
 			last, jpeg = ScreenshotResult{RetCode: frame.RetCode, Message: frame.Message}, nil
 			wait.Status, wait.Error = "error", frame.Message
@@ -142,9 +148,13 @@ func waitForScreen(ctx context.Context, limiter *toolRateLimiter, input Screensh
 			}
 			baseline = &screenBaseline{frame: frame, jpeg: data, validated: true}
 			quietSince = now
-		} else if condition == "settled" && !quietSince.IsZero() && now.Sub(quietSince) >= screenQuietPeriod {
-			wait.Status = "met"
-			break
+		} else if condition == "settled" && (!afterInput || wait.Changed) {
+			if quietSince.IsZero() {
+				quietSince = now
+			} else if now.Sub(quietSince) >= screenQuietPeriod {
+				wait.Status = "met"
+				break
+			}
 		}
 	}
 	if wait.Status == "" {

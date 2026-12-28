@@ -94,7 +94,7 @@ func (cache *captureSizeCache) ensureCaptureSize(ctx context.Context) (int, int,
 		return width, height, true
 	}
 
-	header, _, err := cache.probe(ctx, 40)
+	header, _, err := cache.probe(ctx, 40, defaultSnapshotTimeout)
 	if err != nil || !header.OK {
 		log.Warnf("portal area: cannot learn capture size: %v (ret %d)", err, header.RetCode)
 		return 0, 0, false
@@ -103,8 +103,8 @@ func (cache *captureSizeCache) ensureCaptureSize(ctx context.Context) (int, int,
 	return header.Width, header.Height, true
 }
 
-func (cache *captureSizeCache) probe(ctx context.Context, quality int) (SnapshotHeader, []byte, error) {
-	header, frame, err := captureSnapshot(ctx, SnapshotRequest{Quality: quality, TimeoutMS: new(defaultSnapshotTimeout)})
+func (cache *captureSizeCache) probe(ctx context.Context, quality, timeoutMS int) (SnapshotHeader, []byte, error) {
+	header, frame, err := captureSnapshot(ctx, SnapshotRequest{Quality: quality, TimeoutMS: new(timeoutMS)})
 	if err == nil && header.OK {
 		cache.set(header.Width, header.Height)
 	}
@@ -378,7 +378,7 @@ func buildSnapshotPlan(ctx context.Context, input ScreenshotParams) (snapshotPla
 		return plan, nil
 	}
 
-	header, frame, err := portalCaptureSize.probe(ctx, input.Quality)
+	header, frame, err := portalCaptureSize.probe(ctx, input.Quality, input.timeoutMS())
 	if err != nil || !header.OK {
 		message := header.Message
 		if err != nil {
