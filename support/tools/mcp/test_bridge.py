@@ -65,7 +65,8 @@ class Endpoint(http.server.BaseHTTPRequestHandler):
             s.generation += 1
             session = str(s.generation)
             result = {"protocolVersion": s.protocol}
-        elif self.headers.get("Mcp-Session-Id") != str(s.generation):
+        elif self.headers.get("Mcp-Session-Id") != str(s.generation) and not (
+                s.paste and self.headers.get("Mcp-Session-Id") == "1"):
             return self.reply(404)
         elif method == "notifications/initialized":
             return self.reply(202)
@@ -74,6 +75,13 @@ class Endpoint(http.server.BaseHTTPRequestHandler):
         else:
             # Only calls admitted by the session reach the simulated device.
             s.dispatched.append((name, msg["params"]["arguments"]))
+            if s.paste:
+                if name == "type_text":
+                    s.started.set()
+                    if not s.cancelled.wait(3):
+                        return self.reply(408)
+                elif name == "cancel_type_text":
+                    s.cancelled.set()
             if s.failure:
                 reason, s.failure = s.failure, None
                 if reason in ("lost", "lost-expired"):
@@ -126,7 +134,7 @@ class BridgeTests(unittest.TestCase):
         s = self.server
         s.calls, s.deleted, s.dispatched = [], [], []
         s.connections = s.generation = 0
-        s.failure = None
+        s.failure = s.paste = None
         s.protocol = "2025-06-18"
         s.tools = {"screenshot", "input_status", "preflight_text", "type_text_status", "wait_for_screen"}
         self.client = bridge.Client(self.url, self.root)
@@ -250,6 +258,52 @@ class BridgeTests(unittest.TestCase):
             with self.assertRaises(bridge.BridgeError):
                 self.client.send(request())
         self.assertEqual(self.server.calls.count("screenshot"), 5)
+
+    def test_stdio_interrupts_tracked_paste(self):
+        s = self.server
+        s.paste, s.started, s.cancelled = True, threading.Event(), threading.Event()
+        paste = request("type_text", 10)
+        paste["params"]["arguments"] = {"text": "test", "operationId": "op1"}
+        status = request("type_text_status", 11)
+        cancel = request("cancel_type_text", 12)
+        for req in (status, cancel):
+            req["params"]["arguments"] = {"operationId": "op1"}
+
+        def lines():
+            yield json.dumps(paste)
+            self.assertTrue(s.started.wait(2))
+            # An intervening ordinary call must stay behind the paste,
+            # without preventing the following controls from reaching it.
+            yield json.dumps(request("input_status", 13))
+            yield json.dumps(status)
+            yield json.dumps(cancel)
+
+        stdout = io.StringIO()
+        with mock.patch("sys.stdin", lines()), contextlib.redirect_stdout(stdout):
+            bridge.main(self.client)
+        replies = [json.loads(line) for line in stdout.getvalue().splitlines()]
+        self.assertEqual(sorted(r["id"] for r in replies), [10, 11, 12, 13])
+        self.assertTrue(all("result" in r for r in replies))
+        self.assertEqual(replies[0]["id"], 11)
+        self.assertEqual([name for name, _ in s.dispatched],
+                         ["type_text", "type_text_status", "cancel_type_text", "input_status"])
+        self.assertEqual(s.connections, 2)
+        self.assertCountEqual(s.deleted, ["1", "2"])
+
+    def test_typing_timeout_is_per_response(self):
+        paste = request("type_text")
+        args = paste["params"]["arguments"] = {"text": "a" * 200}
+        self.assertEqual(bridge.response_timeout(paste), 218)
+        args["delayMs"] = 0
+        self.assertEqual(bridge.response_timeout(paste), 218)
+        args["delayMs"] = 2000
+        self.assertEqual(bridge.response_timeout(paste), 3322)
+        sock = self.client.conn.sock
+        with mock.patch.object(sock, "settimeout", wraps=sock.settimeout) as timeout:
+            self.client.send(paste)
+            timeout.assert_any_call(3322)
+        self.assertEqual(sock.gettimeout(), 90)
+        self.assertEqual(bridge.response_timeout(request()), 90)
 
     def test_stdio_redacts_failures(self):
         self.server.failure = "malformed"

@@ -99,7 +99,7 @@ Nomad supports Streamable HTTP only. Clients that require stdio need a bridge.
 
 ### Optional Python stdio bridge
 
-[`bridge.py`](../support/tools/mcp/bridge.py) adapts a serial stdio client
+[`bridge.py`](../support/tools/mcp/bridge.py) adapts a stdio client
 to the device's HTTPS endpoint. Run one process per client. Set
 `NANOKVM_MCP_URL` to the HTTPS URL above and `NANOKVM_MCP_DIR` to a private
 directory outside Git. Supply the bearer token in `mcp-token`, the exact
@@ -107,6 +107,18 @@ trusted leaf certificate in `device.pem` and the issuing CA in
 `local-ca/ca.pem`. Verify the certificates independently before provisioning.
 Keep the directory accessible only to the client account. Launch with
 `python3 support/tools/mcp/bridge.py` from the repository root.
+
+For a tracked `type_text` call, a client that supports concurrent requests
+can send `type_text_status` or `cancel_type_text` on the same pipe while
+typing is in progress. Use the saved `operationId`. The bridge opens a
+separate pinned session for these controls on demand. Match replies by
+JSON-RPC ID. Other calls stay in order. The bridge accepts up to 32 pending
+ordinary calls including the paste and rejects overflow without sending it.
+
+The socket inactivity timeout is 90 seconds. For a typing response the bridge
+allows up to 16 reports per code point for Microsoft Pinyin. Each report
+gets the requested delay plus one 10 ms Go+ timer tick. A client may
+impose its own shorter deadline.
 
 The adapter reuses a connection and verifies the CA, hostname and leaf
 certificate on every new connection. It expects NanoKVM's finite POST
