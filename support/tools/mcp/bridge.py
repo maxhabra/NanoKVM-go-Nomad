@@ -169,7 +169,7 @@ class Client:
             self.disconnect()
             raise
 
-    def recover(self):
+    def recover(self, *, discover=True):
         # Use the original client's protocol and capabilities. Never cache
         # tool arguments or past action responses.
         self.session = self.tools = None
@@ -179,6 +179,8 @@ class Client:
             if "result" not in init or not self.session or self.protocol != old_protocol:
                 raise BridgeError("MCP negotiation changed. Reconnect the client.")
             self.exchange({"jsonrpc": "2.0", "method": "notifications/initialized"})
+            if not discover:
+                return
             listed = self.exchange({"jsonrpc": "2.0", "id": "bridge-discovery",
                                     "method": "tools/list", "params": {}})
             self.tools = {tool["name"] for tool in listed["result"]["tools"]}
@@ -277,7 +279,9 @@ def main(client=None):
                         if not control:
                             # Negotiate lazily from the original client capabilities.
                             peer = copy.copy(profile)
-                            peer.recover()
+                            # Fresh paste controls are permanent. Listing tools here
+                            # would wait for Memory Fabric before the first stop.
+                            peer.recover(discover=False)
                             control = peer
                         respond(control, message)
                     elif pending or (name == "type_text" and

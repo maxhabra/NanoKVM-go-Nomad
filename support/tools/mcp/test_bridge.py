@@ -287,6 +287,7 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(replies[0]["id"], 11)
         self.assertEqual([name for name, _ in s.dispatched],
                          ["type_text", "type_text_status", "cancel_type_text", "input_status"])
+        self.assertNotIn("tools/list", s.calls)
         self.assertEqual(s.connections, 2)
         self.assertCountEqual(s.deleted, ["1", "2"])
 

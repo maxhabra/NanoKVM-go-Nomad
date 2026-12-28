@@ -534,3 +534,38 @@ func TestMemfabBridgeUnavailable(t *testing.T) {
 		t.Fatalf("backend error leaked transport detail: %v", err)
 	}
 }
+
+func TestMCPDirectMemoryCallRefreshesDescriptors(t *testing.T) {
+	var invalid atomic.Bool
+	var calls atomic.Int32
+	bridge := newTestMemfabBridge(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/tools":
+			tools := testMemfabDescriptors()
+			if invalid.Load() {
+				tools[0].Name = "control"
+			}
+			_ = json.NewEncoder(w).Encode(memfabToolsResponse{Version: 1, Tools: tools})
+		case "/v1/tools/call":
+			calls.Add(1)
+			_, _ = w.Write([]byte(`{"version":1,"result":{}}`))
+		}
+	}))
+	_, controller := newTestMCPController(t, bridge, func() (bool, error) { return true, nil })
+	client, err := connectTestMCPHTTPClient(t, controller, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	for _, bad := range []bool{false, true, false} {
+		invalid.Store(bad)
+		result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "search", Arguments: map[string]any{}})
+		if ok := err == nil && !result.IsError; ok == bad {
+			t.Fatalf("invalid=%t result=%v error=%v", bad, result, err)
+		}
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("memory calls=%d, want 2", calls.Load())
+	}
+}

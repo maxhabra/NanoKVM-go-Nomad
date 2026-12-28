@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,15 +44,21 @@ func (w *typingOutput) WriteKeyboardReport(report []byte) error {
 
 func typingSession(t *testing.T, output *typingOutput) (*Remote, func() *mcp.ClientSession) {
 	t.Helper()
+	return typingControllerSession(t, output, nil, func() (bool, error) { return false, nil })
+}
+
+func typingControllerSession(t *testing.T, output *typingOutput, bridge *memfabBridge, enabled func() (bool, error)) (*Remote, func() *mcp.ClientSession) {
+	t.Helper()
 	remote := &Remote{router: inputrouter.New(output, nil), keyboardLayoutPath: filepath.Join(t.TempDir(), "layout")}
 	remote.mouseState = func() (hid.PointerModeStatus, [4]byte, bool) {
 		return hid.PointerModeStatus{Mode: hid.PointerModeAbsolute}, [4]byte{}, false
 	}
 	server := newMCPServer()
-	registerTools(server, remote, nil)
+	names := registerTools(server, remote, nil)
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
+	controller := newMCPController(server, handler, bridge, enabled, names)
 	return remote, func() *mcp.ClientSession {
-		c, err := connectTestMCPHTTPClient(t, handler, "")
+		c, err := connectTestMCPHTTPClient(t, controller, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -377,5 +384,77 @@ func TestTypingMultiStrokeProgress(t *testing.T) {
 	if s.Status != "interrupted" || s.Reason != "dispatch_failed" || s.Typed != 0 ||
 		s.Total != 1 || !s.PartialCharacter || s.ReleaseFailed || len(out.writes) != 2 {
 		t.Fatalf("failed multi-stroke substitution: %+v", s)
+	}
+}
+
+// A client reconnecting to stop a paste must not need the lock held by
+// another session's tools/list, even while a key-down is in progress.
+func TestTypingCancelDuringMemoryDiscovery(t *testing.T) {
+	out := &typingOutput{blockAt: 3, blocked: make(chan struct{}), resume: make(chan struct{})}
+	resume := sync.OnceFunc(func() { close(out.resume) })
+	defer resume()
+	entered, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	var lookups atomic.Int32
+	bridge := newTestMemfabBridge(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if lookups.Add(1) == 1 {
+			close(entered)
+		}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(memfabToolsResponse{Version: 1, Tools: testMemfabDescriptors()})
+	}))
+	_, connect := typingControllerSession(t, out, bridge, func() (bool, error) { return true, nil })
+	writer, browser := connect(), connect()
+	done := make(chan error, 1)
+	go func() {
+		_, err := writer.CallTool(t.Context(), &mcp.CallToolParams{Name: "type_text",
+			Arguments: json.RawMessage(`{"operationId":"busy-list","text":"abcd","delayMs":1}`)})
+		done <- err
+	}()
+	select {
+	case <-out.blocked:
+	case <-time.After(2 * time.Second):
+		t.Fatal("paste did not start")
+	}
+	listed := make(chan error, 1)
+	go func() {
+		_, err := browser.ListTools(t.Context(), nil)
+		listed <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("missing descriptor lookup")
+	}
+	second := connect()
+	const id = `{"operationId":"busy-list"}`
+	if s := typingCall(t, second, "type_text_status", id, false); s.Status != "running" || s.Typed != 1 {
+		t.Fatal(s)
+	}
+	if s := typingCall(t, second, "cancel_type_text", id, false); !s.CancelRequested {
+		t.Fatal(s)
+	}
+	resume()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	s := typingCall(t, second, "type_text_status", id, false)
+	if s.Reason != "cancelled" || s.ReleaseFailed || len(out.writes) != 4 || !bytes.Equal(out.writes[3], keyUpReport) {
+		t.Fatalf("status=%+v writes=%d", s, len(out.writes))
+	}
+	select {
+	case <-listed:
+		t.Fatal("discovery finished before cancellation")
+	default:
+	}
+	unblock()
+	if err := <-listed; err != nil || lookups.Load() != 1 {
+		t.Fatalf("list error=%v lookups=%d", err, lookups.Load())
 	}
 }

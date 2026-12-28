@@ -111,9 +111,11 @@ Keep the directory accessible only to the client account. Launch with
 For a tracked `type_text` call, a client that supports concurrent requests
 can send `type_text_status` or `cancel_type_text` on the same pipe while
 typing is in progress. Use the saved `operationId`. The bridge opens a
-separate pinned session for these controls on demand. Match replies by
-JSON-RPC ID. Other calls stay in order. The bridge accepts up to 32 pending
-ordinary calls including the paste and rejects overflow without sending it.
+separate pinned session for these controls on demand. A fresh control session
+skips tool discovery so a slow Memory Fabric service cannot delay the first
+status or cancellation request. Match replies by JSON-RPC ID. Other calls
+stay in order. The bridge accepts up to 32 pending ordinary calls including
+the paste and rejects overflow without sending it.
 
 The socket inactivity timeout is 90 seconds. For a typing response the bridge
 allows up to 16 reports per code point for Microsoft Pinyin. Each report
