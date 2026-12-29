@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -15,6 +16,28 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+func testControlClient(t *testing.T, remote *Remote) *mcp.ClientSession {
+	t.Helper()
+	connect := testControlSessions(t, remote, nil, func() (bool, error) { return false, nil })
+	return connect()
+}
+
+func testControlSessions(t *testing.T, remote *Remote, bridge *memfabBridge, enabled func() (bool, error)) func() *mcp.ClientSession {
+	t.Helper()
+	server := newMCPServer()
+	names := registerTools(server, remote, nil)
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
+	controller := newMCPController(server, handler, bridge, enabled, names)
+	return func() *mcp.ClientSession {
+		c, err := connectTestMCPHTTPClient(t, controller, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		return c
+	}
+}
 
 // Use the real tools/call transport with Memory Fabric disabled. Only the
 // device boundaries (HID, video and saved configuration) are test doubles.
@@ -28,6 +51,14 @@ type observationTest struct {
 }
 
 func newObservationTest(t *testing.T, portal *proto.PortalConfig) *observationTest {
+	t.Helper()
+	f := newObservationDevice(t, portal)
+	f.client = testControlClient(t, f.remote)
+	return f
+}
+
+// Handler tests with a virtual clock need only the simulated device.
+func newObservationDevice(t *testing.T, portal *proto.PortalConfig) *observationTest {
 	t.Helper()
 	previousCapture, previousPortal := captureSnapshot, loadPortalConfig
 	portalCaptureSize.invalidate()
@@ -56,7 +87,6 @@ func newObservationTest(t *testing.T, portal *proto.PortalConfig) *observationTe
 		}
 		return header, []byte("jpg"), nil
 	}
-	f.client = testControlClient(t, remote)
 	return f
 }
 
@@ -251,7 +281,7 @@ func TestMCPObservationFailedSizeProbe(t *testing.T) {
 }
 
 func TestMCPObservationCancellationAndRateLimit(t *testing.T) {
-	f := newObservationTest(t, nil)
+	f := newObservationDevice(t, nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	result, obs := observeAfterInput(ctx, nil, &ObservationParams{}, nil)

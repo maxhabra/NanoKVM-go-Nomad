@@ -63,18 +63,29 @@ func TestViewerHandoff(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	connect := func(id byte, generation uint32) (*websocket.Conn, *Client) {
+	dial := func() (*websocket.Conn, *Client) {
 		t.Helper()
 		ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { ws.Close() })
+		select {
+		case c := <-accepted:
+			return ws, c
+		case <-time.After(2 * time.Second):
+			t.Fatal("input session did not start")
+			return nil, nil
+		}
+	}
+	connect := func(id byte, generation uint32) (*websocket.Conn, *Client) {
+		t.Helper()
+		ws, client := dial()
 		hello := make([]byte, 21)
 		hello[0], hello[1] = ViewerHello, id
 		binary.BigEndian.PutUint32(hello[17:], generation)
 		send(ws, hello)
-		return ws, <-accepted
+		return ws, client
 	}
 	ack := func(ws *websocket.Conn) {
 		t.Helper()
@@ -108,6 +119,19 @@ func TestViewerHandoff(t *testing.T) {
 		}
 		hid.keys, hid.buttons = nil, nil
 	}
+
+	// Legacy viewers send no hello. Their reports still need a release
+	// on forced disconnect, including the reason sent to the browser.
+	legacy, session := dial()
+	send(legacy, []byte{KeyboardEvent, 0, 0, 7, 0, 0, 0, 0, 0})
+	send(legacy, []byte{MouseEvent, 1, 0, 0, 0})
+	ack(legacy)
+	manager.CloseAll(4001, "signed out")
+	if _, _, err := legacy.ReadMessage(); !websocket.IsCloseError(err, 4001) || !strings.Contains(err.Error(), "signed out") {
+		t.Fatalf("legacy close: %v", err)
+	}
+	waitClosed(session)
+	check([]byte{7, 0}, []byte{1, 0})
 
 	// A goes silent while holding input. B must release it before its first ack.
 	a, old := connect(1, 1)

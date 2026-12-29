@@ -15,7 +15,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-func directPair(t *testing.T) (*DirectClient, *websocket.Conn) {
+func directSockets(t *testing.T) (*websocket.Conn, *websocket.Conn) {
 	t.Helper()
 	upgrader := websocket.Upgrader{}
 	serverConnCh := make(chan *websocket.Conn, 1)
@@ -39,13 +39,20 @@ func directPair(t *testing.T) (*DirectClient, *websocket.Conn) {
 	if err != nil {
 		t.Fatalf("Dial() error = %v", err)
 	}
-	client := NewDirectClient(<-serverConnCh)
+	writer := <-serverConnCh
 	t.Cleanup(func() {
-		client.Stop()
 		readerConn.Close()
-		client.conn.Close()
+		writer.Close()
 	})
-	return client, readerConn
+	return writer, readerConn
+}
+
+func directPair(t *testing.T) (*DirectClient, *websocket.Conn) {
+	t.Helper()
+	writer, reader := directSockets(t)
+	client := NewDirectClient(writer)
+	t.Cleanup(client.Stop)
+	return client, reader
 }
 
 func TestDirectClientSerializesStatusAndFrameWrites(t *testing.T) {
@@ -68,6 +75,7 @@ func TestDirectClientSerializesStatusAndFrameWrites(t *testing.T) {
 	readerConn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	textMessages := 0
 	binaryMessages := 0
+	var seen [writesPerType]bool
 	for textMessages+binaryMessages < writesPerType*2 {
 		messageType, payload, err := readerConn.ReadMessage()
 		if err != nil {
@@ -85,9 +93,10 @@ func TestDirectClientSerializesStatusAndFrameWrites(t *testing.T) {
 			}
 			textMessages++
 		case websocket.BinaryMessage:
-			if len(payload) != 1 {
-				t.Fatalf("binary payload length = %d, want 1", len(payload))
+			if len(payload) != 1 || payload[0] >= writesPerType || seen[payload[0]] {
+				t.Fatalf("invalid or duplicate frame %v", payload)
 			}
+			seen[payload[0]] = true
 			binaryMessages++
 		default:
 			t.Fatalf("message type = %d, want text or binary", messageType)
@@ -97,6 +106,26 @@ func TestDirectClientSerializesStatusAndFrameWrites(t *testing.T) {
 	writers.Wait()
 	if textMessages != writesPerType || binaryMessages != writesPerType {
 		t.Fatalf("received text=%d binary=%d, want %d each", textMessages, binaryMessages, writesPerType)
+	}
+}
+
+func TestDirectStoppedViewerDropsPendingFrames(t *testing.T) {
+	// Queue before starting the writer so both the stop and frame are ready.
+	// A stale broadcast must neither enqueue nor flush anything after Stop.
+	writer, reader := directSockets(t)
+	client := &DirectClient{conn: writer, out: make(chan directMessage, 2), done: make(chan struct{})}
+	client.QueueMessage(websocket.BinaryMessage, []byte{41})
+	client.Stop()
+	client.QueueMessage(websocket.BinaryMessage, []byte{42})
+	if len(client.out) != 1 {
+		t.Fatal("stopped viewer accepted a frame")
+	}
+	go client.writeLoop()
+	reader.SetReadDeadline(time.Now().Add(time.Second))
+	if _, _, err := reader.ReadMessage(); err == nil {
+		t.Fatal("stopped viewer received a frame")
+	} else if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
+		t.Fatal("stopped writer left the socket open")
 	}
 }
 
@@ -153,7 +182,7 @@ func TestDirectStalledViewer(t *testing.T) {
 				t.Fatalf("heartbeat missing: %v", err)
 			}
 			kind, frame, err = reader.ReadMessage()
-			if err != nil || kind != websocket.BinaryMessage || len(frame) != 10 || frame[0] != 0 || frame[9] != 43 {
+			if err != nil || kind != websocket.BinaryMessage || len(frame) != 10 || frame[0] != 0 || binary.LittleEndian.Uint64(frame[1:9]) != 1235 || frame[9] != 43 {
 				t.Fatalf("second frame missing or corrupt: %v", err)
 			}
 			select {

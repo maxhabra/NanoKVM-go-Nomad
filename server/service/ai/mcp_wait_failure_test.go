@@ -22,23 +22,31 @@ func waitSample(data []byte, id int) (SnapshotHeader, []byte, error) {
 }
 
 func TestMCPWaitUnverifiedFrame(t *testing.T) {
-	for _, kind := range []string{"standalone", "session", "busy"} {
+	for _, kind := range []string{"standalone", "changed", "session", "busy"} {
 		t.Run(kind, func(t *testing.T) {
 			preparePixelTest(t)
 			f := newObservationTest(t, nil)
-			good := dialogJPEG(t, 0)
-			bad := good[:len(good)-60]
+			good := dialogJPEG(t, false)
+			sample := dialogJPEG(t, kind == "changed" || kind == "busy")
+			// Busy must reject an otherwise valid JPEG.
+			if kind != "busy" {
+				sample = sample[:len(sample)-60]
+			}
 			captureSnapshot = func(context.Context, SnapshotRequest) (SnapshotHeader, []byte, error) {
 				if kind != "standalone" && len(f.output.writes) == 0 {
 					return waitSample(good, 1)
 				}
-				h, data, err := waitSample(bad, 2)
+				h, data, err := waitSample(sample, 2)
 				switch kind {
 				case "session":
 					h.SessionID = "other"
 				case "busy":
-					cropSlot <- struct{}{}
-					t.Cleanup(func() { <-cropSlot })
+					select {
+					case cropSlot <- struct{}{}:
+						t.Cleanup(func() { <-cropSlot })
+					default:
+						t.Error("unexpected repeat capture while decoder busy")
+					}
 				}
 				return h, data, err
 			}
@@ -52,6 +60,9 @@ func TestMCPWaitUnverifiedFrame(t *testing.T) {
 					t.Fatal("lost dispatch outcome", frame)
 				}
 			}
+			if kind == "busy" && !strings.Contains(frame.Wait.Error, "busy") {
+				t.Fatal(frame.Wait)
+			}
 			if frame.OK || frame.CaptureID != "" || frame.Wait.Samples != 0 || frame.Wait.Error == "" {
 				t.Fatal("unverified image returned", frame)
 			}
@@ -63,8 +74,8 @@ func TestMCPWaitUnverifiedFrame(t *testing.T) {
 func TestMCPWaitDefaultDeadline(t *testing.T) {
 	for _, ms := range []int{1999, 2000, 2001} {
 		t.Run(fmt.Sprint(ms), func(t *testing.T) {
-			f := newObservationTest(t, nil)
-			a, b := dialogJPEG(t, 0), dialogJPEG(t, 4)
+			f := newObservationDevice(t, nil)
+			a, b := dialogJPEG(t, false), dialogJPEG(t, true)
 			synctest.Test(t, func(t *testing.T) {
 				n := 0
 				captureSnapshot = func(context.Context, SnapshotRequest) (SnapshotHeader, []byte, error) {
@@ -104,7 +115,7 @@ func TestMCPWaitDefaultDeadline(t *testing.T) {
 // Exercise the real decoder with only the last two milliseconds of the
 // default wait left. The change requires scanning to the bottom of the image.
 func TestMCPWaitSlow4KDeadline(t *testing.T) {
-	newObservationTest(t, nil)
+	newObservationDevice(t, nil)
 	a, _, late := waitColor4K(t)
 	// Prepare the immutable anchor outside the timed part. With the race
 	// detector the portable decoder alone can take over two seconds.
@@ -158,7 +169,7 @@ func TestMCPWaitBusyInput(t *testing.T) {
 	} {
 		t.Run(tool, func(t *testing.T) {
 			f := newObservationTest(t, nil)
-			data := dialogJPEG(t, 0)
+			data := dialogJPEG(t, false)
 			captureSnapshot = func(context.Context, SnapshotRequest) (SnapshotHeader, []byte, error) {
 				return waitSample(data, 1)
 			}

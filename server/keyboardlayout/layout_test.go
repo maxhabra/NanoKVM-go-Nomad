@@ -1,8 +1,6 @@
 package keyboardlayout
 
 import (
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -66,24 +64,19 @@ func TestCommandCharacters(t *testing.T) {
 	}
 }
 
-func TestLoadLayout(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "keyboard-layout")
-	layout, err := Load(path)
-	if err != nil || layout.ID != Default {
-		t.Fatalf("default: %v, %v", layout.ID, err)
-	}
-	if err := os.WriteFile(path, []byte("fr-CA\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	layout, err = Load(path)
-	if err != nil || layout.ID != "fr-CA" {
-		t.Fatalf("saved: %v, %v", layout.ID, err)
-	}
-	if err := os.WriteFile(path, []byte("invalid"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Load(path); err == nil {
-		t.Fatal("accepted invalid layout")
+func TestStrokeReportsAndLabels(t *testing.T) {
+	for _, tc := range []struct {
+		stroke Stroke
+		label  string
+		report []byte
+	}{
+		{Stroke{0, 4}, "a", []byte{0, 0, 4, 0, 0, 0, 0, 0}},
+		{Stroke{2, 32}, "#", []byte{2, 0, 32, 0, 0, 0, 0, 0}},
+		{Stroke{64, 53}, "", []byte{64, 0, 53, 0, 0, 0, 0, 0}},
+	} {
+		if got := USLabel(tc.stroke); got != tc.label || !reflect.DeepEqual(tc.stroke.Report(), tc.report) {
+			t.Errorf("%v: label %q, report %v, want %q and %v", tc.stroke, got, tc.stroke.Report(), tc.label, tc.report)
+		}
 	}
 }
 

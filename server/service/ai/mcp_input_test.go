@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
@@ -25,6 +26,11 @@ func readDiagnostic[T any](t *testing.T, c *mcp.ClientSession, name, args string
 	res, err := c.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: json.RawMessage(args)})
 	if err != nil || res.IsError {
 		t.Fatalf("%s: %+v %v", name, res, err)
+	}
+	for _, part := range res.Content {
+		if _, ok := part.(*mcp.ImageContent); ok {
+			t.Fatalf("%s unexpectedly returned an image", name)
+		}
 	}
 	data, err := json.Marshal(res)
 	if err != nil || bytes.Contains(data, []byte("secret-sample")) || bytes.Contains(data, []byte("private device error")) {
@@ -103,6 +109,33 @@ func TestMCPPreflightAndDispatch(t *testing.T) {
 	if len(f.requests) != 0 {
 		t.Fatal("unexpected snapshot")
 	}
+}
+
+func TestMCPInputLimit(t *testing.T) {
+	f := newObservationTest(t, nil)
+	saveInputSetting(t, f.layoutPath, "fr-CA")
+	preview := readDiagnostic[PreflightTextResult](t, f.client, "preflight_text", fmt.Sprintf(`{"text":%q}`, strings.Repeat("…", 1024)))
+	want := []keyboardlayout.Substitution{{From: "…", To: "...", Count: 1024}}
+	if !preview.CanType || !reflect.DeepEqual(preview.Substitutions, want) || len(f.output.writes) != 0 {
+		t.Fatalf("maximum expansion: %+v", preview)
+	}
+	// Exercise the full report sequence without spending two seconds sleeping.
+	synctest.Test(t, func(t *testing.T) {
+		in := TypeTextParams{Text: strings.Repeat("é", 1024), DelayMS: 1}
+		_, got, err := typeTextHandler(f.remote, nil)(t.Context(), nil, in)
+		if err != nil || got.Typed != 1024 || got.ReplacedCount != 0 || len(f.output.writes) != 2048 {
+			t.Fatalf("maximum paste: %+v, %v, %d reports", got, err, len(f.output.writes))
+		}
+		for i, report := range f.output.writes {
+			var want [8]byte
+			if i%2 == 0 {
+				want[2] = 56 // Canadian French é
+			}
+			if !bytes.Equal(report, want[:]) {
+				t.Fatalf("report %d: %v", i, report)
+			}
+		}
+	})
 }
 
 func TestMCPInputReadOnlyAndRevalidation(t *testing.T) {
@@ -191,5 +224,40 @@ func TestMCPInputStatusRedaction(t *testing.T) {
 	counts := s.DeviceWideCounters
 	if !s.Degraded || !reflect.DeepEqual(s.ActiveRoutes, []string{"hidg0/keyboard"}) || counts.Rejected != 2 || counts.DecodeRejected != 1 || counts.DispatchFailed != 1 || s.LastDispatchError != "keyboard-state: dispatch failed" || out.attempts != 1 {
 		t.Fatalf("status: %+v attempts=%d", s, out.attempts)
+	}
+}
+
+func TestMCPOnlyDeliveredInputResetsIdleTime(t *testing.T) {
+	f := newObservationTest(t, nil)
+	for _, tc := range []struct {
+		name    string
+		args    string
+		input   bool
+		wantErr bool
+	}{
+		{"input_status", `{}`, false, false},
+		{"preflight_text", `{"text": "a…"}`, false, false},
+		{"media_session_help", `{}`, false, false},
+		{"click_mouse", `{"button": "left", "x": 0, "y": 0}`, false, true},
+		{"move_mouse", `{"mode": "relative", "deltaX": 2}`, true, false},
+		{"screenshot", `{}`, false, false},
+		{"scroll_mouse", `{"deltaY": 0}`, false, false},
+		{"click_mouse", `{"button": "left"}`, true, false},
+		{"click_mouse", `{"button": "left", "mode": "absolute", "x": 0.2, "y": 0.4, "coordinateSpace": "source"}`, true, false},
+		{"scroll_mouse", `{"deltaY": 1}`, true, false},
+		{"press_keys", `{"keys": ["KeyA"], "holdMs": 1}`, true, false},
+		{"type_text", `{"text": "a", "delayMs": 1}`, true, false},
+		{"screenshot", `{}`, false, false},
+		{"click_mouse", `{"button": "left", "mode": "absolute", "x": 0.1}`, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := f.remote.router.LastInput()
+			writes := len(f.output.writes)
+			f.call(t, tc.name, tc.args, tc.wantErr)
+			after := f.remote.router.LastInput()
+			if (len(f.output.writes) > writes) != tc.input || after.After(before) != tc.input {
+				t.Fatalf("%s: %d reports, last input %v -> %v, expected input=%t", tc.args, len(f.output.writes)-writes, before, after, tc.input)
+			}
+		})
 	}
 }

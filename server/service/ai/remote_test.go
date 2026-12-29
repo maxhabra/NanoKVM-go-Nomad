@@ -29,7 +29,7 @@ func (o *remoteRouteOutput) WriteRelativeMouseReport(b []byte) error { return o.
 func (o *remoteRouteOutput) WriteAbsoluteMouseReport(b []byte) error { return o.write(b) }
 func (o *remoteRouteOutput) WriteTouchScreenReport(b []byte) error   { return o.write(b) }
 
-func newTestRemote(output *remoteRouteOutput) *Remote {
+func newTestRemote(output inputrouter.Output) *Remote {
 	return &Remote{
 		router:            inputrouter.New(output, nil),
 		pointerModeStatus: func() hid.PointerModeStatus { return hid.PointerModeStatus{Mode: hid.PointerModeAbsolute} },

@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"NanoKVM-Server/service/hid"
-	"NanoKVM-Server/service/inputrouter"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -49,23 +48,10 @@ func typingSession(t *testing.T, output *typingOutput) (*Remote, func() *mcp.Cli
 
 func typingControllerSession(t *testing.T, output *typingOutput, bridge *memfabBridge, enabled func() (bool, error)) (*Remote, func() *mcp.ClientSession) {
 	t.Helper()
-	remote := &Remote{router: inputrouter.New(output, nil), keyboardLayoutPath: filepath.Join(t.TempDir(), "layout")}
+	remote := newTestRemote(output)
+	remote.keyboardLayoutPath = filepath.Join(t.TempDir(), "layout")
 	remote.pointerModeStatus = hid.GetPointerModeStatus
-	remote.mouseState = func() (hid.PointerModeStatus, [4]byte, bool) {
-		return hid.PointerModeStatus{Mode: hid.PointerModeAbsolute}, [4]byte{}, false
-	}
-	server := newMCPServer()
-	names := registerTools(server, remote, nil)
-	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
-	controller := newMCPController(server, handler, bridge, enabled, names)
-	return remote, func() *mcp.ClientSession {
-		c, err := connectTestMCPHTTPClient(t, controller, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { c.Close() })
-		return c
-	}
+	return remote, testControlSessions(t, remote, bridge, enabled)
 }
 
 func typingCall(t *testing.T, c *mcp.ClientSession, tool, args string, wantError bool) TypeTextResult {

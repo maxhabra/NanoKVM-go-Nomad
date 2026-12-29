@@ -41,8 +41,7 @@ Run the following from `server/` in the Linux test environment with the
 usual libkvm test library. No appliance is involved.
 
 ```sh
-go test -race -count=1 -v ./service/ai -run 'TestMCPDiscovery|TestTypingDiscoveryAcrossSessions|TestMCPRecoverTypingObservationTimeout|TestMCPWaitStandalone'
-MCP_WAIT_TRIALS=1 go test -count=1 -v ./service/ai -run '^TestMCPWaitComparison$'
+go test -race -count=1 -v ./service/ai -run 'TestMCPDiscovery|TestTypingDiscoveryAcrossSessions|TestMCPRecoverTypingObservationTimeout|TestMCPWaitStandalone|TestMCPWaitDialog'
 ```
 
 The discovery test connects a fresh SDK client through Streamable HTTP.
@@ -51,7 +50,7 @@ and examples against simulated USB and screen capture. The shortcut example
 returns the final dialog in one call. The separate typing timeout case
 checks that requesting a new image adds no keyboard reports.
 
-The timing test compares two scripted workflows on the same server.
+The [original timing trials](mcp-screen-wait.md) compared two scripted workflows on the same server.
 Each ran 20 trials per scene. A fixed 150 ms observation with change
 detection was followed by another image every 400 ms until the final
 dialog appeared. The other workflow requested `observe.waitFor="settled"`.

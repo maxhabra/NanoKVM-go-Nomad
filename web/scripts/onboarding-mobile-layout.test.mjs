@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import vm from 'node:vm';
-import ts from 'typescript';
+
+import { loadRelativeModule } from './test-module.mjs';
 
 const webRoot = path.resolve(import.meta.dirname, '..');
 const mobileTourFile = path.join(webRoot, 'src/pages/desktop/onboarding/mobile/tour.tsx');
@@ -12,39 +12,6 @@ const mobileStepsFile = path.join(webRoot, 'src/pages/desktop/onboarding/mobile/
 const messagesFile = path.join(webRoot, 'src/i18n/onboarding.ts');
 const localeFile = path.join(webRoot, 'src/i18n/locale.ts');
 const stylesFile = path.join(webRoot, 'src/assets/styles/index.css');
-
-// mobile/steps.ts imports ../steps.ts, so the loader follows relative
-// requires (same pattern as onboarding-mobile-gates.test.mjs); bare/aliased
-// ids fail loudly.
-function loadTsModule(entryFile, cache = new Map()) {
-  const resolved = path.resolve(entryFile);
-  if (cache.has(resolved)) return cache.get(resolved).exports;
-  const module = { exports: {} };
-  cache.set(resolved, module);
-  const output = ts.transpileModule(fs.readFileSync(resolved, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-    fileName: resolved
-  }).outputText;
-  vm.runInNewContext(
-    output,
-    {
-      exports: module.exports,
-      module,
-      require(id) {
-        if (typeof id !== 'string' || !id.startsWith('.')) {
-          throw new Error(`unexpected module: ${id}`);
-        }
-        const target = path.resolve(
-          path.dirname(resolved),
-          id.endsWith('.ts') ? id : `${id}.ts`
-        );
-        return loadTsModule(target, cache);
-      }
-    },
-    { filename: resolved }
-  );
-  return module.exports;
-}
 
 const mobileTour = fs.readFileSync(mobileTourFile, 'utf8');
 const desktopTour = fs.readFileSync(desktopTourFile, 'utf8');
@@ -136,7 +103,7 @@ test('mobile tour buttons keep 44px touch targets at 8px inline padding', () => 
 });
 
 test('welcome stays first and finish last (label wiring preconditions)', () => {
-  const { deriveMobileOnboardingSteps } = loadTsModule(mobileStepsFile);
+  const { deriveMobileOnboardingSteps } = loadRelativeModule(mobileStepsFile);
   const steps = deriveMobileOnboardingSteps({
     disabledItems: [],
     videoMode: 'h264',
@@ -152,7 +119,7 @@ test('mobile.tour owns exactly four short labels with skip under the root senten
   // the welcome relabel retired tour.start: the namespace owns exactly
   // skip/prev/next/end, and the short skip must stay clearly shorter than the
   // root sentence form or the 268px footer row fit silently breaks
-  const onboardingMessages = loadTsModule(messagesFile).default;
+  const onboardingMessages = loadRelativeModule(messagesFile).default;
   // same source-of-truth extraction as onboarding-messages.test.mjs
   const localeSource = fs.readFileSync(localeFile, 'utf8');
   const langMatch = localeSource.match(/supportedLanguageKeys\s*=\s*\[([\s\S]*?)\]\s*as const/);

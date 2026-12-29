@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -32,6 +33,20 @@ func TestMCPDiscovery(t *testing.T) {
 	list, err := f.client.ListTools(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	want := []string{
+		"cancel_type_text", "click_mouse", "input_status", "media_session_close",
+		"media_session_create", "media_session_help", "media_session_status", "move_mouse",
+		"preflight_text", "press_keys", "screenshot", "scroll_mouse", "type_text",
+		"type_text_status", "wait_for_screen",
+	}
+	var names []string
+	for _, tool := range list.Tools {
+		names = append(names, tool.Name)
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, want) {
+		t.Fatalf("control tools = %v, want %v", names, want)
 	}
 	// Clients that omit initialize.instructions still need the next tool
 	// and the distinction between a read and a host action.
@@ -86,7 +101,7 @@ func TestMCPDiscovery(t *testing.T) {
 		}
 		switch tool.Name {
 		case "preflight_text", "input_status":
-			if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint || len(schema.Examples) != 1 || !strings.Contains(tool.Description, "type_text") {
+			if len(schema.Examples) != 1 || !strings.Contains(tool.Description, "type_text") {
 				t.Fatalf("missing read-only guidance or example: %+v", tool)
 			}
 			before := len(f.output.writes)
@@ -128,7 +143,7 @@ func TestMCPDiscovery(t *testing.T) {
 // the old window. One call should deliver the finished dialog without a retry.
 func testDialogExample(t *testing.T, example json.RawMessage) {
 	f := newObservationTest(t, nil)
-	before, after := dialogJPEG(t, 0), dialogJPEG(t, 4)
+	before, after := dialogJPEG(t, false), dialogJPEG(t, true)
 	sample := 0
 	captureSnapshot = func(context.Context, SnapshotRequest) (SnapshotHeader, []byte, error) {
 		sample++

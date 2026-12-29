@@ -1,45 +1,15 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import vm from 'node:vm';
-import ts from 'typescript';
 
-function loadTypeScriptModule(file, context = {}) {
-  const source = fs.readFileSync(file, 'utf8');
-  const output = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022
-    },
-    fileName: file
-  }).outputText;
-  const module = { exports: {} };
-
-  vm.runInNewContext(
-    output,
-    {
-      exports: module.exports,
-      module,
-      ...context
-    },
-    { filename: file }
-  );
-
-  return module.exports;
-}
+import { loadModule } from './test-module.mjs';
 
 const keymapFile = path.resolve(import.meta.dirname, '../src/lib/keymap.ts');
 const keyboardFile = path.resolve(import.meta.dirname, '../src/lib/keyboard.ts');
 const localStorageFile = path.resolve(import.meta.dirname, '../src/lib/localstorage.ts');
 
-const keymap = loadTypeScriptModule(keymapFile);
-const keyboardModule = loadTypeScriptModule(keyboardFile, {
-  require(specifier) {
-    if (specifier === './keymap') return keymap;
-    throw new Error(`Unexpected require(${specifier})`);
-  }
-});
+const keymap = loadModule(keymapFile);
+const keyboardModule = loadModule(keyboardFile, { './keymap': keymap });
 
 test('swaps only matching left and right Command/Ctrl codes', () => {
   const expected = new Map([
@@ -91,7 +61,7 @@ test('persists the browser-local swap preference', () => {
       values.set(key, String(value));
     }
   };
-  const storage = loadTypeScriptModule(localStorageFile, { localStorage });
+  const storage = loadModule(localStorageFile, {}, { localStorage });
 
   assert.equal(storage.getKeyboardSwapCommandCtrl(), false);
   storage.setKeyboardSwapCommandCtrl(true);
@@ -101,6 +71,6 @@ test('persists the browser-local swap preference', () => {
 });
 
 test('defaults to disabled when browser storage is unavailable', () => {
-  const storage = loadTypeScriptModule(localStorageFile);
+  const storage = loadModule(localStorageFile);
   assert.equal(storage.getKeyboardSwapCommandCtrl(), false);
 });

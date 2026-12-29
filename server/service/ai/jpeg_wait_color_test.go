@@ -28,29 +28,7 @@ func waitColor4K(b testing.TB) (a, same, late []byte) {
 
 func BenchmarkWaitColor4K(b *testing.B) {
 	a, same, late := waitColor4K(b)
-	frame := testFrame(3840, 2160)
-	for _, tc := range []struct {
-		name    string
-		data    []byte
-		wait    bool
-		changed bool
-	}{
-		{"ratio_same_pixels", same, false, false},
-		{"wait_same_pixels", same, true, false},
-		{"ratio_bottom_right", late, false, true},
-		{"wait_bottom_right", late, true, true},
-	} {
-		b.Run(tc.name, func(b *testing.B) {
-			base := screenBaseline{frame: frame, jpeg: a, validated: true}
-			b.ReportAllocs()
-			for b.Loop() {
-				d := base.compare(b.Context(), frame, tc.data, ScreenshotParams{}, tc.wait)
-				if d.Error != "" || d.Detected != tc.changed {
-					b.Fatal(d)
-				}
-			}
-		})
-	}
+	benchmark4K(b, a, same, late, "same_pixels", "bottom_right")
 }
 
 // A 6 x 4 patch straddles both boundaries of the first four 8 x 8

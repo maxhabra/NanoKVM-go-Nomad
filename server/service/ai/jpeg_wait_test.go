@@ -19,6 +19,20 @@ func waitJPEG(t testing.TB, img image.Image) []byte {
 	return buf.Bytes()
 }
 
+// Shared baseline and changed frame for decoder, timeout and SDK tests.
+func dialogJPEG(t *testing.T, open bool) []byte {
+	t.Helper()
+	img := image.NewGray(image.Rect(0, 0, 320, 180))
+	for i := range img.Pix {
+		x, y := i%320, i/320
+		img.Pix[i] = byte(48 + (x/8+y/8)%2*16)
+		if open && x >= 32 && x < 288 && y >= 16 && y < 160 {
+			img.Pix[i] = 240
+		}
+	}
+	return waitJPEG(t, img)
+}
+
 func testFrame(w, h int) ScreenshotResult {
 	rect := &ScreenshotContentRect{Width: w, Height: h}
 	return ScreenshotResult{OK: true, SessionID: "vin", Width: w, Height: h, SourceWidth: w, SourceHeight: h, Content: rect, Capture: rect}
@@ -75,7 +89,7 @@ func TestWaitDetectorParity(t *testing.T) {
 }
 
 func TestWaitJPEGValidation(t *testing.T) {
-	good, changed := dialogJPEG(t, 0), dialogJPEG(t, 4)
+	good, changed := dialogJPEG(t, false), dialogJPEG(t, true)
 	frame := testFrame(320, 180)
 	base := screenBaseline{frame: frame, jpeg: good}
 	test := func(a *screenBaseline, b []byte) *ScreenChange {
@@ -111,7 +125,7 @@ func TestWaitJPEGValidation(t *testing.T) {
 }
 
 func TestTruncatedBaselineBlocksDispatch(t *testing.T) {
-	good := dialogJPEG(t, 0)
+	good := dialogJPEG(t, false)
 	bad := good[:len(good)-60]
 	if err := checkJPEG(bad, 320, 180); err != nil {
 		t.Fatal("fixture must have a valid header")
@@ -152,6 +166,7 @@ func wait4K(t testing.TB) ([]byte, []byte) {
 func TestWait4K(t *testing.T) {
 	a, b := wait4K(t)
 	frame := testFrame(3840, 2160)
+	t.Run("truncated tail", func(t *testing.T) { checkTruncated4K(t, frame, a, b) })
 	base := screenBaseline{frame: frame, jpeg: a}
 	if d := base.compare(t.Context(), frame, b, ScreenshotParams{}, true); d.Error != "" || !d.Detected {
 		t.Fatal(d)
@@ -171,40 +186,29 @@ func TestWait4K(t *testing.T) {
 
 func BenchmarkWait4K(b *testing.B) {
 	a, changed := wait4K(b)
+	benchmark4K(b, a, bytes.Clone(a), changed, "equal", "change")
+}
+
+func benchmark4K(b *testing.B, a, same, changed []byte, equalName, changeName string) {
 	frame := testFrame(3840, 2160)
-	for _, test := range []struct {
-		name                       string
-		wait, identical, validated bool
+	for _, tc := range []struct {
+		name                      string
+		data                      []byte
+		wait, detected, validated bool
 	}{
-		{"original_equal", false, true, false}, {"new_equal", true, true, true},
-		{"new_first_equal", true, true, false}, {"ratio_change", false, false, false}, {"new_change", true, false, false},
-		{"new_change_validated", true, false, true},
+		{"ratio_" + equalName, same, false, false, true},
+		{"wait_" + equalName, same, true, false, true},
+		{"ratio_" + changeName, changed, false, true, true},
+		{"wait_" + changeName, changed, true, true, true},
+		{"first_" + equalName, same, true, false, false},
+		{"first_" + changeName, changed, true, true, false},
 	} {
-		b.Run(test.name, func(b *testing.B) {
-			other := bytes.Clone(changed)
-			if test.identical {
-				other = bytes.Clone(a)
-			}
+		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				base := screenBaseline{frame: frame, jpeg: a, validated: test.validated}
-				if !test.wait && test.identical {
-					// Original implementation always decoded both JPEGs.
-					left, e := decodeRGB(b.Context(), a, 3840, 2160)
-					if e != nil {
-						b.Fatal(e)
-					}
-					right, e := decodeRGB(b.Context(), other, 3840, 2160)
-					if e != nil {
-						b.Fatal(e)
-					}
-					if d := compareRGB(b.Context(), left, right, 3840, image.Rect(0, 0, 3840, 2160)); d.Error != "" || d.Detected {
-						b.Fatal(d)
-					}
-					continue
-				}
-				d := base.compare(b.Context(), frame, other, ScreenshotParams{}, test.wait)
-				if d.Error != "" || d.Detected == test.identical {
+				base := screenBaseline{frame: frame, jpeg: a, validated: tc.validated}
+				d := base.compare(b.Context(), frame, tc.data, ScreenshotParams{}, tc.wait)
+				if d.Error != "" || d.Detected != tc.detected {
 					b.Fatal(d)
 				}
 			}
@@ -212,28 +216,8 @@ func BenchmarkWait4K(b *testing.B) {
 	}
 }
 
-func TestWaitBadSampleAfterInput(t *testing.T) {
-	f := newObservationTest(t, nil)
-	first, last := dialogJPEG(t, 0), dialogJPEG(t, 4)
-	captureSnapshot = func(context.Context, SnapshotRequest) (SnapshotHeader, []byte, error) {
-		data := first
-		if len(f.output.writes) > 0 {
-			data = last[:len(last)-60]
-		}
-		h := successfulSnapshotHeader(len(data))
-		h.Width, h.Height = 320, 180
-		return h, data, nil
-	}
-	res := f.call(t, "press_keys", `{"keys":["ControlLeft","KeyO"],"observe":{"waitFor":"change"}}`, false)
-	frame := waitResult(t, res, "error")
-	if res.StructuredContent.(map[string]any)["ok"] != true || frame.OK || frame.CaptureID != "" || len(f.output.writes) != 2 {
-		t.Fatal(frame)
-	}
-}
-
-func TestWait4KTruncatedTail(t *testing.T) {
-	a, changed := wait4K(t)
-	frame := testFrame(3840, 2160)
+func checkTruncated4K(t *testing.T, frame ScreenshotResult, a, changed []byte) {
+	t.Helper()
 	for _, cut := range []int{1, 1024, len(changed) / 2, len(changed) * 3 / 4} {
 		bad := changed[:len(changed)-cut]
 		for _, left := range [][]byte{a, bad} {
@@ -282,7 +266,7 @@ func TestWaitEveryTruncation(t *testing.T) {
 	if !acceleratedJPEG {
 		t.Skip("native decoder cleanup")
 	}
-	a, b := dialogJPEG(t, 0), dialogJPEG(t, 4)
+	a, b := dialogJPEG(t, false), dialogJPEG(t, true)
 	frame := testFrame(320, 180)
 	base := screenBaseline{frame: frame, jpeg: a, validated: true}
 	for n := 1; n < len(b); n++ {
@@ -334,7 +318,7 @@ func TestRatio4K(t *testing.T) {
 }
 
 func TestRatioTails(t *testing.T) {
-	a, b := dialogJPEG(t, 0), dialogJPEG(t, 4)
+	a, b := dialogJPEG(t, false), dialogJPEG(t, true)
 	frame := testFrame(320, 180)
 	// Both entropy streams must be complete even below a small ROI.
 	crop := ScreenshotParams{X: 3, Y: 5, W: 19, H: 11}

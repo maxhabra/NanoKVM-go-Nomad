@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import vm from 'node:vm';
-import ts from 'typescript';
+
+import { loadModule } from './test-module.mjs';
 
 const webRoot = path.resolve(import.meta.dirname, '..');
 
@@ -11,29 +11,12 @@ function source(relativePath) {
   return fs.readFileSync(path.join(webRoot, relativePath), 'utf8');
 }
 
-function loadTypeScriptModule(relativePath, requireModule) {
-  const file = path.join(webRoot, relativePath);
-  const output = ts.transpileModule(source(relativePath), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-    fileName: file
-  }).outputText;
-  const module = { exports: {} };
-  const require =
-    requireModule ??
-    ((specifier) => {
-      throw new Error(`Unexpected require(${specifier}) while loading ${relativePath}`);
-    });
-
-  vm.runInNewContext(output, { exports: module.exports, module, require }, { filename: file });
-  return module.exports;
-}
-
 const page = source('src/pages/desktop/menu/settings/apps/index.tsx');
-const confirmation = loadTypeScriptModule(
+const confirmation = loadModule(
   'src/pages/desktop/menu/settings/apps/upload-confirmation.ts'
 );
-const messages = loadTypeScriptModule('src/i18n/apps.ts').default;
-const { supportedLanguageKeys } = loadTypeScriptModule('src/i18n/locale.ts', () => ({}));
+const messages = loadModule('src/i18n/apps.ts').default;
+const { supportedLanguageKeys } = loadModule('src/i18n/locale.ts', () => ({}));
 
 test('large App uploads require confirmation only above 100 MiB', () => {
   const threshold = 100 * 1024 * 1024;

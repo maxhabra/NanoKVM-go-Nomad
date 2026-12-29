@@ -87,11 +87,11 @@ export CGO_LDFLAGS="-L$stub" LD_LIBRARY_PATH="$stub"
 go test -count=3 -run '^TestMCPWait' ./service/ai
 go test -race -count=1 ./...
 go vet ./...
-MCP_WAIT_TRIALS=1 go test -count=1 -v -run '^TestMCPWaitComparison$' ./service/ai
 ```
 
-The opt-in test logs one CSV row per trial. Strip the Go test file and line
-prefix to compare it with the recorded data.
+The [original timing harness](https://github.com/maxhabra/NanoKVM-go-Nomad/blob/ffd3528c9fb140f6daf2d1b3c5aad2807bf513bc/server/service/ai/mcp_wait_comparison_test.go)
+produced the historical CSV. The regular suite uses a virtual clock to check
+the final frame, shortcut reports and elapsed time for each dialog sequence.
 
 ## Go+ live results · 2026-12-25
 

@@ -95,16 +95,14 @@ libjpeg-turbo development headers and libraries. From `server/` run
 ```sh
 go test -tags nomad_jpeg -race ./service/ai ./router
 go vet -tags nomad_jpeg ./service/ai
-go test -tags nomad_jpeg -asan -run '^Test(MCPWait|Wait)' ./service/ai
-go test -tags nomad_jpeg -count=3 -run '^Test(MCPWait|Wait)' ./service/ai
+go test -tags nomad_jpeg -asan -run '^Test(MCPWait|Wait|Ratio|TruncatedBaseline)' ./service/ai
+go test -tags nomad_jpeg -count=3 -run '^Test(MCPWait|Wait|Ratio|TruncatedBaseline)' ./service/ai
 go test -tags nomad_jpeg -run '^$' -bench 'BenchmarkWait(Color)?4K' -benchtime=12x -benchmem ./service/ai
-MCP_WAIT_TRIALS=1 go test -tags nomad_jpeg -count=1 -v -run '^TestMCPWaitComparison$' ./service/ai
-(cd ../support/tools/mcp && MCP_BRIDGE_BENCH=1 python3 -B -m unittest -v test_bridge)
+(cd ../support/tools/mcp && python3 -B -m unittest -v test_bridge)
 ```
 
 ### Failure tests for #23
 
-[Wait comparisons](../server/service/ai/mcp_wait_comparison_test.go) ·
 [Dialog and input tests](../server/service/ai/mcp_wait_test.go) ·
 [Deadline tests](../server/service/ai/mcp_wait_failure_test.go) ·
 [4K grayscale](../server/service/ai/jpeg_wait_test.go) ·

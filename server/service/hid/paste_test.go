@@ -197,36 +197,6 @@ func TestPasteRejectsUnmappedRuneBeforeSendingKeys(t *testing.T) {
 	}
 }
 
-func TestSavedKeyboardLayoutUsedByPaste(t *testing.T) {
-	events := &pasteEventRecorder{}
-	path := filepath.Join(t.TempDir(), "keyboard-layout")
-	service := &Service{keyboardLayoutPath: path}
-	call := func(method, body string, handler func(*gin.Context)) {
-		t.Helper()
-		recorder := httptest.NewRecorder()
-		ctx, _ := gin.CreateTestContext(recorder)
-		ctx.Request = httptest.NewRequest(method, "/", strings.NewReader(body))
-		ctx.Request.Header.Set("Content-Type", "application/json")
-		handler(ctx)
-		var reply struct{ Code int }
-		if err := json.Unmarshal(recorder.Body.Bytes(), &reply); err != nil || reply.Code != 0 {
-			t.Fatalf("handler failed: %s", recorder.Body)
-		}
-	}
-	call("POST", `{"layout":"fr-CA"}`, service.SetKeyboardLayout)
-	afterRestart := &Service{keyboardLayoutPath: path, hid: &Hid{g0: hidEndpoint{file: &pasteEventFile{recorder: events}}}, pasteSleep: events.recordSleep}
-	call("POST", `{"content":"#é"}`, afterRestart.Paste)
-	call("POST", `{"layout":"fr-CA-multilingual"}`, service.SetKeyboardLayout)
-	call("POST", `{"content":"’a"}`, afterRestart.Paste)
-	call("POST", `{"layout":"fr-CA"}`, service.SetKeyboardLayout)
-	call("POST", `{"content":"’a"}`, afterRestart.Paste)
-	assertPasteEvents(t, events.snapshot(), pasteEventsForReports([][]byte{
-		{0, 0, 53, 0, 0, 0, 0, 0}, {0, 0, 56, 0, 0, 0, 0, 0},
-		{18, 0, 5, 0, 0, 0, 0, 0}, {0, 0, 4, 0, 0, 0, 0, 0},
-		{2, 0, 54, 0, 0, 0, 0, 0}, {0, 0, 4, 0, 0, 0, 0, 0},
-	}))
-}
-
 func TestPasteCharacterSequenceBlocksConcurrentKeyboardReports(t *testing.T) {
 	events := &pasteEventRecorder{}
 	keyboard := &pasteEventFile{recorder: events}
@@ -350,14 +320,15 @@ func assertPasteEvents(t *testing.T, got, want []pasteEvent) {
 	}
 }
 
-func TestCompatiblePunctuationSettingAndPaste(t *testing.T) {
+func TestSavedKeyboardLayoutAndPunctuationPaste(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "keyboard-layout")
 	events := &pasteEventRecorder{}
 	s := &Service{keyboardLayoutPath: path}
 	type response struct {
-		Code int
+		Code *int
 		Msg  string
 		Data struct {
+			Layout     string
 			Compatible *bool `json:"compatiblePunctuation"`
 			Replaced   int   `json:"replacedCount"`
 		}
@@ -374,35 +345,49 @@ func TestCompatiblePunctuationSettingAndPaste(t *testing.T) {
 		ctx.Request.Header.Set("Content-Type", "application/json")
 		var reply response
 		handler(ctx)
-		if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil || reply.Code != code {
+		if rec.Code != http.StatusOK {
+			t.Fatalf("unexpected HTTP status %d", rec.Code)
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil || reply.Code == nil || *reply.Code != code {
 			t.Fatalf("expected code %d, got %s", code, rec.Body)
 		}
 		return reply
 	}
-	check := func(want bool) {
+	check := func(layout string, want bool) {
 		t.Helper()
-		got := call(s.GetKeyboardLayout, "", 0).Data.Compatible
-		if got == nil || *got != want {
-			t.Fatalf("expected compatiblePunctuation %t", want)
+		got := call(s.GetKeyboardLayout, "", 0).Data
+		if got.Layout != layout || got.Compatible == nil || *got.Compatible != want {
+			t.Fatalf("expected %s with compatiblePunctuation %t, got %+v", layout, want, got)
 		}
 	}
-	check(true)
+	check("en-US", true)
+	call(s.SetKeyboardLayout, `{}`, -1)
+	call(s.SetKeyboardLayout, `{"layout":"unknown"}`, -1)
+	check("en-US", true)
 	call(s.SetCompatiblePunctuation, `{}`, -1)
 	call(s.SetCompatiblePunctuation, `{"enabled":false}`, 0)
 	call(s.SetKeyboardLayout, `{"layout":"fr-CA"}`, 0)
 	s = &Service{keyboardLayoutPath: path, hid: &Hid{g0: hidEndpoint{file: &pasteEventFile{recorder: events}}}, pasteSleep: events.recordSleep}
-	check(false)
+	check("fr-CA", false)
 	call(s.Paste, `{"content":"a’"}`, -5)
 	call(s.SetCompatiblePunctuation, `{"enabled":true}`, 0)
-	check(true)
+	check("fr-CA", true)
 	bad := call(s.Paste, `{"content":"a’→🙂"}`, -5)
 	if !strings.Contains(bad.Msg, "U+2192, U+1F642") || len(events.snapshot()) != 0 {
 		t.Fatalf("expected all errors and no typing: %s", bad.Msg)
 	}
+	call(s.Paste, `{"content":"#é"}`, 0)
+	call(s.SetKeyboardLayout, `{"layout":"fr-CA-multilingual"}`, 0)
+	if got := call(s.Paste, `{"content":"’a"}`, 0).Data.Replaced; got != 0 {
+		t.Fatal("native punctuation was replaced")
+	}
+	call(s.SetKeyboardLayout, `{"layout":"fr-CA"}`, 0)
 	if got := call(s.Paste, `{"content":"’…"}`, 0).Data.Replaced; got != 2 {
 		t.Fatalf("replacedCount = %d", got)
 	}
 	assertPasteEvents(t, events.snapshot(), pasteEventsForReports([][]byte{
+		{0, 0, 53, 0, 0, 0, 0, 0}, {0, 0, 56, 0, 0, 0, 0, 0},
+		{18, 0, 5, 0, 0, 0, 0, 0}, {0, 0, 4, 0, 0, 0, 0, 0},
 		{2, 0, 54, 0, 0, 0, 0, 0}, {0, 0, 55, 0, 0, 0, 0, 0}, {0, 0, 55, 0, 0, 0, 0, 0}, {0, 0, 55, 0, 0, 0, 0, 0},
 	}))
 }

@@ -1,6 +1,6 @@
 # P1.6 input diagnostics and text preflight
 
-[Issue #23](https://github.com/maxhabra/NanoKVM-go-Nomad/issues/23) · [Usage](mcp-usage.md#preflight_text) · [Comparison test](../server/service/ai/mcp_input_benchmark_test.go)
+[Issue #23](https://github.com/maxhabra/NanoKVM-go-Nomad/issues/23) · [Usage](mcp-usage.md#preflight_text) · [Input tests](../server/service/ai/mcp_input_test.go)
 
 MCP v1.4.0 was tested on 2026-12-26 using the P1.6 changes applied to
 `nomad/build-3` base `a7dcfa4` (MCP v1.3.2).
@@ -83,16 +83,12 @@ test stub as the [screen wait tests](mcp-screen-wait.md).
 find server -name '*.go' -type f | LC_ALL=C sort | xargs sha256sum | sha256sum
 (cd server && go vet ./... && go test -race ./...)
 (cd server && go test -race -count=10 -run 'Test(MCPPreflightAndDispatch|MCPInput|TypingReconnect|InputDiagnostics|PreviewMatchesWholePlan)' ./keyboardlayout ./service/inputrouter ./service/ai)
-(cd server && MCP_INPUT_TRIALS=1 go test -count=1 -v -run '^TestMCPInputComparison$' ./service/ai)
-(cd support/tools/mcp && MCP_BRIDGE_BENCH=1 python3 -B -m unittest -q test_bridge)
+(cd support/tools/mcp && python3 -B -m unittest -q test_bridge)
 ```
 
-For historical comparisons, copy only the comparison test into each isolated
-revision. On `35010cb`, set `MCP_ORIGINAL=1` and supply the missing test
-constructor in a separate `_test.go` file in package `ai`. It calls
-`hid.SetInputRouterSink(inputrouter.New(output, nil))` with the
-`*remoteRouteOutput` argument and returns `NewRemote()`. Run that test
-alone so the process exits with its fake sink.
+The original timing harnesses are available in the [Build 3 snapshot](https://github.com/maxhabra/NanoKVM-go-Nomad/tree/ffd3528c9fb140f6daf2d1b3c5aad2807bf513bc).
+The regular suite checks preflight, substitutions, dispatch through the
+1,024-character limit and connection reuse without collecting timings.
 
 ## Go+ results on 2026-12-26
 

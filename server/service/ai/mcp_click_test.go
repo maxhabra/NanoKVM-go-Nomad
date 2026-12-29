@@ -2,7 +2,6 @@ package ai
 
 import (
 	"encoding/json"
-	"net/http"
 	"reflect"
 	"strings"
 	"testing"
@@ -12,30 +11,14 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func testControlClient(t *testing.T, remote *Remote) *mcp.ClientSession {
-	t.Helper()
-	server := newMCPServer()
-	names := registerTools(server, remote, nil)
-	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
-	controller := newMCPController(server, handler, nil, func() (bool, error) { return false, nil }, names)
-	client, err := connectTestMCPHTTPClient(t, controller, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { client.Close() })
-	return client
-}
-
 // Exercise tools/call through the SDK so schema validation and JSON decoding
 // cannot silently turn a present zero (or null) into an omitted coordinate.
 func TestMCPClickMouse(t *testing.T) {
-	oldPortal, oldProfile := loadPortalConfig, loadInputProfileConfig
-	loadPortalConfig = func() (*proto.PortalConfig, bool, error) { return nil, false, nil }
+	oldProfile := loadInputProfileConfig
 	loadInputProfileConfig = func() (*proto.InputProfileConfig, bool, error) { return nil, false, nil }
-	t.Cleanup(func() { loadPortalConfig, loadInputProfileConfig = oldPortal, oldProfile })
-
-	output := &remoteRouteOutput{}
-	client := testControlClient(t, newTestRemote(output))
+	t.Cleanup(func() { loadInputProfileConfig = oldProfile })
+	f := newObservationTest(t, nil)
+	output := f.output
 
 	for _, tc := range []struct {
 		name string
@@ -82,12 +65,9 @@ func TestMCPClickMouse(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			output.writes = nil
-			result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "click_mouse", Arguments: json.RawMessage(tc.args)})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if result.IsError != (tc.want == nil) || !reflect.DeepEqual(output.writes, tc.want) {
-				t.Fatalf("isError=%v content=%v writes=%v, want writes=%v", result.IsError, result.Content, output.writes, tc.want)
+			result := f.call(t, "click_mouse", tc.args, tc.want == nil)
+			if !reflect.DeepEqual(output.writes, tc.want) {
+				t.Fatalf("writes=%v, want %v", output.writes, tc.want)
 			}
 			if !result.IsError {
 				data, err := json.Marshal(result.StructuredContent)

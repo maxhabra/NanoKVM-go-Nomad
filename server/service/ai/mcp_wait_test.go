@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
-	"image/jpeg"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -17,10 +16,11 @@ import (
 
 // A 16x16 request inside a 32x32 encoder crop. Bit 0 changes the requested
 // region, bit 1 only the padding, and bit 2 another part of the region.
-func waitFrames(t *testing.T, f *observationTest, stage func(int) int) {
+func waitFrames(t *testing.T, stage func(int) int) func() []byte {
 	t.Helper()
 	capture := captureSnapshot
 	samples := 0
+	var last []byte
 	captureSnapshot = func(ctx context.Context, req SnapshotRequest) (SnapshotHeader, []byte, error) {
 		header, data, err := capture(ctx, req)
 		if req.W == 0 {
@@ -35,13 +35,11 @@ func waitFrames(t *testing.T, f *observationTest, stage func(int) int) {
 				img.Pix[i] = 255
 			}
 		}
-		var buf bytes.Buffer
-		if err := jpeg.Encode(&buf, img, nil); err != nil {
-			t.Error(err)
-		}
-		header.Size, header.CaptureID = buf.Len(), fmt.Sprintf("session:%d", samples)
-		return header, buf.Bytes(), nil
+		last = waitJPEG(t, img)
+		header.Size, header.CaptureID = len(last), fmt.Sprintf("session:%d", samples)
+		return header, last, nil
 	}
+	return func() []byte { return last }
 }
 
 func waitResult(t *testing.T, result *mcp.CallToolResult, status string) ScreenshotResult {
@@ -83,8 +81,8 @@ func TestMCPWaitDialog(t *testing.T) {
 		{"outside", "change", "timed_out", []int{0, 2, 0, 2, 0, 2, 0}, 550, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newObservationTest(t, nil)
-			waitFrames(t, f, func(i int) int { return tc.stages[i] })
+			f := newObservationDevice(t, nil)
+			last := waitFrames(t, func(i int) int { return tc.stages[i] })
 			synctest.Test(t, func(t *testing.T) {
 				limiter := newToolRateLimiter(20 * time.Millisecond)
 				result, action, err := pressKeysHandler(f.remote, limiter)(t.Context(), nil, PressKeysParams{
@@ -99,7 +97,11 @@ func TestMCPWaitDialog(t *testing.T) {
 				if wait.Status != tc.status || wait.Condition != tc.condition || wait.ElapsedMS != tc.wantMS || wait.Changed != tc.changed || wait.Samples != len(tc.stages)-1 || obs.CaptureID != fmt.Sprintf("session:%d", len(tc.stages)) {
 					t.Fatalf("wait=%+v id=%s", wait, obs.CaptureID)
 				}
-				if len(f.output.writes) != 2 || !bytes.Equal(f.output.writes[1], keyUpReport) || f.writesAtCapture[1] != 0 || f.writesAtCapture[2] != 2 {
+				img, ok := result.Content[0].(*mcp.ImageContent)
+				if !ok || !bytes.Equal(img.Data, last()) {
+					t.Fatal("wait did not return the last verified JPEG")
+				}
+				if len(f.output.writes) != 2 || !bytes.Equal(f.output.writes[0], []byte{1, 0, 18, 0, 0, 0, 0, 0}) || !bytes.Equal(f.output.writes[1], keyUpReport) || f.writesAtCapture[1] != 0 || f.writesAtCapture[2] != 2 {
 					t.Fatalf("unexpected input: %v at captures %v", f.output.writes, f.writesAtCapture)
 				}
 			})
@@ -128,7 +130,7 @@ func TestMCPWaitStandalone(t *testing.T) {
 			example = string(schema.Examples[0])
 		}
 	}
-	waitFrames(t, f, func(i int) int { return min(i, 1) })
+	waitFrames(t, func(i int) int { return min(i, 1) })
 	frame := waitResult(t, f.call(t, "wait_for_screen", `{"waitFor":"change","x":100,"y":40,"w":16,"h":16}`, false), "met")
 	if !frame.Wait.Changed || frame.Wait.Samples != 2 || frame.Capture.Left != 100 || frame.Capture.Top != 40 || frame.CaptureID != "session:2" || len(f.output.writes) != 0 {
 		t.Fatal(frame)
@@ -160,7 +162,7 @@ func TestMCPWaitActions(t *testing.T) {
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
 			f := newObservationTest(t, nil)
-			waitFrames(t, f, func(i int) int { return min(1, i) })
+			waitFrames(t, func(i int) int { return min(1, i) })
 			args := `{` + tc.args + `,"observe":{"waitFor":"change","w":16,"h":16}}`
 			frame := waitResult(t, f.call(t, tc.tool, args, false), "met")
 			if !frame.Wait.Changed || frame.Wait.Samples != 1 || frame.CaptureID != "session:2" {
@@ -198,7 +200,7 @@ func TestMCPWaitFailure(t *testing.T) {
 	for _, kind := range []string{"timeout", "capture", "session"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newObservationTest(t, nil)
-			waitFrames(t, f, func(i int) int { return 0 })
+			waitFrames(t, func(i int) int { return 0 })
 			call := captureSnapshot
 			captureSnapshot = func(ctx context.Context, req SnapshotRequest) (SnapshotHeader, []byte, error) {
 				h, data, err := call(ctx, req)
@@ -229,8 +231,8 @@ func TestMCPWaitFailure(t *testing.T) {
 }
 
 func TestMCPWaitBudget(t *testing.T) {
-	f := newObservationTest(t, nil)
-	waitFrames(t, f, func(i int) int { return 0 })
+	f := newObservationDevice(t, nil)
+	waitFrames(t, func(i int) int { return 0 })
 	synctest.Test(t, func(t *testing.T) {
 		// No fresh slot is available before the deadline. The first frame
 		// can still be inspected on timeout without sending any input.
@@ -259,8 +261,8 @@ func TestMCPWaitProbeTimeout(t *testing.T) {
 		{"settled", 1300, 4},
 	} {
 		t.Run(tc.condition, func(t *testing.T) {
-			f := newObservationTest(t, nil)
-			waitFrames(t, f, func(i int) int {
+			newObservationDevice(t, nil)
+			waitFrames(t, func(i int) int {
 				if tc.condition == "change" && i > 0 {
 					return 1
 				}

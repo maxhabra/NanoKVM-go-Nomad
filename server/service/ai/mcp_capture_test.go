@@ -1,13 +1,10 @@
 package ai
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"image"
-	"image/color"
-	"image/jpeg"
 	"reflect"
 	"sync"
 	"testing"
@@ -23,8 +20,9 @@ func TestCaptureRegistry(t *testing.T) {
 	now := time.Now()
 	m := captureMapping{session: "a", id: "key", width: 99}
 	r.remember(m, now)
-	if _, err := r.lookup("a", "key", now.Add(119*time.Second)); err != nil {
-		t.Fatal(err)
+	r.remember(m, now.Add(time.Second)) // identical coalesced frame must not renew the ID
+	if got, err := r.lookup("a", "key", now.Add(119*time.Second)); err != nil || got != m || len(r.entries) != 1 {
+		t.Fatalf("duplicate frame: %+v, %v, entries=%d", got, err, len(r.entries))
 	}
 	if _, err := r.lookup("a", "key", now.Add(120*time.Second)); err == nil {
 		t.Fatal("accepted expired id")
@@ -46,6 +44,20 @@ func TestCaptureRegistry(t *testing.T) {
 	}
 	if _, err := r.lookup("a", "0", now); err == nil {
 		t.Fatal("accepted evicted id")
+	}
+	if got, err := r.lookup("a", m.id, now); err != nil || got != m {
+		t.Fatalf("newest mapping lost: %+v, %v", got, err)
+	}
+	for i := range maxCaptureReferences {
+		m.session = fmt.Sprint(i)
+		r.remember(m, now)
+	}
+	if _, err := r.lookup("a", m.id, now); err == nil || len(r.entries) != 256 {
+		t.Fatal("global capture limit did not evict oldest session")
+	}
+	r.remember(m, now.Add(120*time.Second))
+	if len(r.entries) != 1 || r.entries[0].captureMapping != m {
+		t.Fatal("expired entries were not pruned")
 	}
 }
 
@@ -165,15 +177,32 @@ func TestMCPIdenticalCrop(t *testing.T) {
 }
 
 func TestCaptureEndpoints(t *testing.T) {
-	r := newTestRemote(&remoteRouteOutput{})
-	m := captureMapping{session: "s", id: "id"}
-	r.captures.remember(m, time.Now())
-	for _, mode := range []hid.PointerMode{hid.PointerModeSingleRelative, hid.PointerModeSingleTouch, hid.PointerModeUnknown} {
-		r.mouseState = func() (hid.PointerModeStatus, [4]byte, bool) {
-			return hid.PointerModeStatus{Mode: mode}, [4]byte{}, false
+	preparePixelTest(t)
+	f := newObservationTest(t, nil)
+	f.call(t, "screenshot", "{}", false)
+	// Use the same live mapping for every case. A stale ID or bad geometry
+	// would otherwise reject even a supported mouse and hide a broken guard.
+	m, err := f.remote.captures.lookup(f.client.ID(), "session:7", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		status  hid.PointerModeStatus
+		allowed bool
+	}{
+		{hid.PointerModeStatus{Mode: hid.PointerModeAbsolute}, true},
+		{hid.PointerModeStatus{Mode: hid.PointerModeSingleAbsolute}, true},
+		{hid.PointerModeStatus{Mode: hid.PointerModeSingleRelative}, false},
+		{hid.PointerModeStatus{Mode: hid.PointerModeSingleTouch}, false},
+		{hid.PointerModeStatus{Mode: hid.PointerModeUnknown}, false},
+		{hid.PointerModeStatus{Mode: hid.PointerModeAbsolute, Switching: true}, false},
+		{hid.PointerModeStatus{Mode: hid.PointerModeAbsolute, Degraded: true}, false},
+	} {
+		f.remote.mouseState = func() (hid.PointerModeStatus, [4]byte, bool) {
+			return tc.status, [4]byte{}, false
 		}
-		if r.checkCapture(t.Context(), m) == nil {
-			t.Fatal(mode)
+		if err := f.remote.checkCapture(t.Context(), m); (err == nil) != tc.allowed {
+			t.Errorf("%+v: allowed=%t, got %v", tc.status, tc.allowed, err)
 		}
 	}
 }
@@ -192,32 +221,17 @@ func TestMCPDetectChange(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newObservationTest(t, nil)
 			var start time.Time
-			capture := captureSnapshot
-			captureSnapshot = func(ctx context.Context, req SnapshotRequest) (SnapshotHeader, []byte, error) {
-				h, _, err := capture(ctx, req)
-				if req.W == 0 {
-					return h, nil, err
-				}
-				src := image.NewGray(image.Rect(0, 0, 32, 32))
-				if len(f.requests) == 2 {
+			waitFrames(t, func(sample int) int {
+				switch {
+				case sample == 0:
 					start = time.Now()
-				} else if tc.changed && time.Since(start) >= time.Duration(tc.delay)*time.Millisecond || tc.outside {
-					left := 6
-					if tc.outside {
-						left = 24
-					}
-					for y := 6; y < 14; y++ {
-						for x := left; x < left+8; x++ {
-							src.SetGray(x, y, color.Gray{Y: 255})
-						}
-					}
+				case tc.outside:
+					return 2
+				case tc.changed && time.Since(start) >= time.Duration(tc.delay)*time.Millisecond:
+					return 1
 				}
-				var buf bytes.Buffer
-				if err := jpeg.Encode(&buf, src, nil); err != nil {
-					t.Fatal(err)
-				}
-				return h, buf.Bytes(), err
-			}
+				return 0
+			})
 			result := f.call(t, tc.tool, fmt.Sprintf(`{%s,"observe":{"x":1,"y":1,"w":16,"h":16,"detectChange":true,"delayMs":%d}}`, tc.args, tc.delay), false)
 			var out ActionResult
 			data, _ := json.Marshal(result.StructuredContent)
@@ -233,16 +247,13 @@ func TestMCPDetectChange(t *testing.T) {
 }
 
 func TestImmediateChangeObservationRateLimit(t *testing.T) {
-	f := newObservationTest(t, nil)
-	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, image.NewGray(image.Rect(0, 0, 32, 32)), nil); err != nil {
-		t.Fatal(err)
-	}
+	f := newObservationDevice(t, nil)
+	data := waitJPEG(t, image.NewGray(image.Rect(0, 0, 32, 32)))
 	capture := captureSnapshot
 	captureSnapshot = func(ctx context.Context, req SnapshotRequest) (SnapshotHeader, []byte, error) {
 		h, _, err := capture(ctx, req)
-		h.Width, h.Height, h.Size = 32, 32, buf.Len()
-		return h, buf.Bytes(), err
+		h.Width, h.Height, h.Size = 32, 32, len(data)
+		return h, data, err
 	}
 	for _, timeout := range []int{2000, 5} {
 		synctest.Test(t, func(t *testing.T) {
@@ -335,7 +346,7 @@ func TestCaptureSourceMismatch(t *testing.T) {
 
 func TestScreenChangePreservesInputAfterTimeout(t *testing.T) {
 	f := newObservationTest(t, nil)
-	baseline := dialogJPEG(t, 0)
+	baseline := dialogJPEG(t, false)
 	captureSnapshot = func(context.Context, SnapshotRequest) (SnapshotHeader, []byte, error) {
 		if len(f.output.writes) > 0 {
 			return snapshotContextFailure(context.DeadlineExceeded)

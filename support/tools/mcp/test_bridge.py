@@ -3,14 +3,11 @@ import contextlib
 import http.server
 import io
 import json
-import os
 import pathlib
 import ssl
-import statistics
 import subprocess
 import tempfile
 import threading
-import time
 import unittest
 from unittest import mock
 
@@ -143,10 +140,13 @@ class BridgeTests(unittest.TestCase):
         self.client.send(READY)
 
     def test_reuse_sse_and_close(self):
-        for i in range(6):
+        for i in range(2):
             result = self.client.send(request(ident=i))
             self.assertEqual((result["id"], result["result"]["value"]), (i, "a\u2028b"))
         self.assertEqual(self.server.connections, 1)
+        self.client.disconnect()
+        self.assertTrue(self.client.send(request())["result"]["ok"])
+        self.assertEqual(self.server.connections, 2)
         self.client.close()
         self.assertEqual(self.server.deleted, ["1"])
 
@@ -317,20 +317,6 @@ class BridgeTests(unittest.TestCase):
         self.assertIn("error", json.loads(stdout.getvalue()))
         self.assertNotIn("private", stdout.getvalue() + stderr.getvalue())
         self.assertEqual(self.server.calls.count("type_text"), 1)
-
-    @unittest.skipUnless(os.getenv("MCP_BRIDGE_BENCH"), "opt-in timing")
-    def test_loopback_benchmark(self):
-        samples = {"fresh": [], "reuse": []}
-        for i in range(30):
-            for mode in (["fresh", "reuse"] if i % 2 else ["reuse", "fresh"]):
-                if mode == "fresh":
-                    self.client.disconnect()
-                start = time.perf_counter()
-                self.assertTrue(self.client.send(request())["result"]["ok"])
-                samples[mode].append((time.perf_counter() - start)*1000)
-        self.assertEqual(self.server.connections, 31)
-        for mode, data in samples.items():
-            print(mode, "median %.3f ms p95 %.3f ms" % (statistics.median(data), sorted(data)[28]))
 
 
 if __name__ == "__main__":

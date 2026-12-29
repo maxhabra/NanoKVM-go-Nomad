@@ -1,41 +1,7 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import test from 'node:test';
-import vm from 'node:vm';
-import ts from 'typescript';
 
-const webRoot = path.resolve(import.meta.dirname, '..');
-const jsx = (type, props) => ({ type, props });
-
-function loadModule(relativePath, modules = {}, globals = {}) {
-  const file = path.join(webRoot, relativePath);
-  const output = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022,
-      jsx: ts.JsxEmit.ReactJSX
-    },
-    fileName: file
-  }).outputText;
-  const module = { exports: {} };
-  vm.runInNewContext(
-    output,
-    {
-      console,
-      ...globals,
-      exports: module.exports,
-      module,
-      require(specifier) {
-        if (specifier === 'react/jsx-runtime') return { jsx, jsxs: jsx };
-        assert.ok(specifier in modules, `Unexpected import: ${specifier}`);
-        return modules[specifier];
-      }
-    },
-    { filename: file }
-  );
-  return module.exports;
-}
+import { loadModule } from './test-module.mjs';
 
 const types = loadModule('src/types/index.ts');
 const videoStatus = loadModule('src/pages/desktop/screen/video-status.ts', { '@/types': types });

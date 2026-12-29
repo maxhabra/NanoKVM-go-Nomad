@@ -69,6 +69,14 @@ func TestCompatibilityDefaultsAndPersistence(t *testing.T) {
 		}
 	}
 	check(Default, true)
+	// A directory in place of the optional setting is a read error.
+	other := filepath.Join(t.TempDir(), "layout")
+	if err := os.Mkdir(PunctuationPath(other), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(other); err == nil {
+		t.Fatal("ignored unreadable punctuation setting")
+	}
 	if err := os.WriteFile(path, []byte("fr-CA\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -78,6 +86,14 @@ func TestCompatibilityDefaultsAndPersistence(t *testing.T) {
 			t.Fatal(err)
 		}
 		check("fr-CA", value == "true")
+	}
+	if err := os.WriteFile(path, []byte("invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{path, filepath.Dir(path)} {
+		if _, err := Load(invalid); err == nil {
+			t.Errorf("accepted invalid layout at %s", invalid)
+		}
 	}
 }
 

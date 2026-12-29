@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite",
     "mocked": "vite --mode mocked",
+    "test": "node --experimental-strip-types --test --test-concurrency=1 scripts/*.test.mjs",
     "test:mocked": "node --test scripts/mocked-mode.test.mjs",
     "test:script-menu": "node --test scripts/script-menu.test.mjs",
     "test:touchpad-guide": "node --test scripts/touchpad-guide.test.mjs",

@@ -28,7 +28,35 @@ This repository contains the source and offline builds for the **Go+ running fir
 
 ## MCP improvements
 
-Times are medians from a NanoKVM Go+ on a local network with a 4K desktop unless marked as simulated.
+### Build #2 vs. Build #3 on Windows
+
+**Codex finished a travel expense report 73 seconds sooner with 30 fewer MCP calls.** It used Calculator to check the balance, edited the report in Notepad and cancelled Save As. Both runs produced the correct report without user intervention.
+
+Build #3 returned **19 of 20 images with the action** through [`observe`](#mcp-visual-feedback). Only the initial desktop check needed a separate screenshot. Codex chose fixed delays for all 19 observations.
+
+| Windows workflow | Build #2 | Build #3 (MCP v1.4.1) | Change |
+| --- | ---: | ---: | ---: |
+| Elapsed time | 4 min 22 s | **3 min 09 s** | −27.9% |
+| Time in MCP calls, measured by the client | 141.001 s | 97.283 s | −31.0% |
+| MCP calls | 54 | **24** | −55.6% |
+| Standalone screenshot requests | 26 | **1** | −96.2% |
+| Failed calls | 2 | 0 | −2 |
+| Total model tokens, including cached input | 1,753,331 | **1,379,759** | −21.3% |
+| ↳ Cached input | 1,686,523 | 1,312,747 | −22.2% |
+| ↳ Uncached input | 63,725 | 64,334 | +1.0% |
+| ↳ Output | 3,083 | 2,678 | −13.1% |
+
+Codex counted tokens across all model requests through the final time check, excluding the benchmark write-up. The reduction came almost entirely from cached input. Billing depends on the provider’s cache pricing.
+
+[Workflow benchmark and timing breakdown](https://github.com/maxhabra/NanoKVM-go-Nomad/issues/22#issuecomment-8190768318) · One run per build on different 4K workstations with the same model and reasoning effort. The supplied text differed by one word, and Build #3 reused existing Find and Replace values.
+
+### Tool discovery
+
+Shorter instructions and tool descriptions kept all 15 permanent tools available. In a [separate local test](docs/mcp-discovery.md#local-model-choices) across 13 prompts, Qwen3-1.7B used **10.6% fewer prompt tokens** on average with instructions and tools together (5,630 → 5,034 from MCP v1.4.0 to v1.4.1). With only the tool list, it chose the expected next action in **11 of 13 cases**, up from 7. [Prompts and tool choices](docs/mcp-discovery.csv)
+
+### Individual tool benchmarks
+
+Times below are medians from a NanoKVM Go+ on a local network with a 4K desktop unless marked as simulated.
 
 - **[Persistent HTTPS](docs/mcp-usage.md#optional-python-stdio-bridge)** cut repeat screenshot time by **46%** at 4K (561 → 303 ms) and **64%** for a 640 × 176 crop (439 → 160 ms).
 - **[Visual feedback](#mcp-visual-feedback)** returned a 480 × 70 crop with the action in **one call instead of two**, cutting verification time from 802 to 519 ms.
