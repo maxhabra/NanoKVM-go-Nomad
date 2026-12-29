@@ -17,9 +17,9 @@ const (
 
 type ObservationParams struct {
 	ScreenshotParams
-	WaitFor      string `json:"waitFor,omitempty" jsonschema:"change returns the first difference from before input. settled requires change then 200 ms quiet. Replaces delayMs and detectChange. Check observation.wait.status and inspect the last JPEG even on timeout. Never repeat input to recover an image."`
-	DetectChange bool   `json:"detectChange,omitempty" jsonschema:"Compare this region before and after input (default false). A failed baseline prevents input. Check change.error before change.detected. A change proves neither success nor stability."`
-	DelayMS      *int   `json:"delayMs,omitempty" jsonschema:"Wait once after input release (default 150 ms, 0 for immediate capture). For variable delays use waitFor instead."`
+	WaitFor      string `json:"waitFor,omitempty" jsonschema:"change waits for a difference from before input. settled also needs 200 ms quiet. Omit delayMs and detectChange. Check observation.wait.status and any JPEG even on timeout."`
+	DetectChange bool   `json:"detectChange,omitempty" jsonschema:"Compare once before/after input. Check change.error before change.detected. For delayed changes use waitFor instead."`
+	DelayMS      *int   `json:"delayMs,omitempty" jsonschema:"Capture delay after release (default 150 ms, 0 immediate). Try 300–500 ms for menus."`
 }
 
 // The SDK validates this schema before calling any input handler. Pointers
@@ -32,13 +32,13 @@ func actionSchema[T any](example T) *jsonschema.Schema {
 	schema.Examples = []any{example}
 	observe := schema.Properties["observe"]
 	observe.Type, observe.Types = "object", nil
-	observe.Description = "Success confirms dispatch only. Use {} for a fresh full JPEG or x/y/w/h in content pixels to verify a known region. If observation.ok is false or the UI is still changing, inspect with screenshot before retrying input."
+	observe.Description = "Dispatch alone cannot verify the UI. Use {} or x/y/w/h for a known region. Reuse the JPEG. If observation.ok is false, use screenshot without repeating input."
 	configureScreenshotSchema(observe)
 	observe.Properties["waitFor"].Enum = waitConditions
 	delay := observe.Properties["delayMs"]
 	delay.Type, delay.Types = "integer", nil
 	delay.Minimum, delay.Maximum = new(0.0), new(float64(snapshotTimeoutMaxMS-1))
-	observe.Properties["timeoutMs"].Description = "Total after input (default 2000 ms) includes observe.delayMs and capture processing. Must exceed observe.delayMs. detectChange or waitFor gets a separate equal budget for its baseline."
+	observe.Properties["timeoutMs"].Description = "Total after input including capture (default 2000 ms). Must exceed observe.delayMs. waitFor or detectChange gets a separate equal baseline budget. Baseline failure prevents input."
 	return schema
 }
 
@@ -65,8 +65,8 @@ func configureScreenshotSchema(observe *jsonschema.Schema) {
 	for _, field := range []string{"x", "y", "w", "h"} {
 		integer(field, 0, math.MaxInt32)
 	}
-	observe.Properties["quality"].Description = "JPEG quality (default 85). Try 75 for navigation or 90 for small text."
-	observe.Properties["timeoutMs"].Description = "Total capture time including size probes and retries (default 2000 ms)."
+	observe.Properties["quality"].Description = "JPEG quality (default 85, navigation 75, fine text 90)."
+	observe.Properties["timeoutMs"].Description = "Capture budget including probes and retries (default 2000 ms)."
 }
 
 func (o *ObservationParams) delayMS() int {

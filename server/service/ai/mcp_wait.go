@@ -17,7 +17,7 @@ var waitConditions = []any{"change", "settled"}
 
 type WaitForScreenParams struct {
 	ScreenshotParams
-	WaitFor string `json:"waitFor" jsonschema:"change waits for a difference from the first fresh frame. settled waits for 200 ms without a detected difference, even if already still."`
+	WaitFor string `json:"waitFor" jsonschema:"settled waits for 200 ms of stability, even if already still. change returns on the first difference from now."`
 }
 
 type ScreenWaitResult struct {

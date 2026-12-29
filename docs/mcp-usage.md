@@ -146,12 +146,16 @@ independently of the device firmware and negotiated MCP protocol.
 After upgrading, disconnect and reconnect the MCP client. Restart any bridge
 that caches tool definitions, refresh the tool list and start a new chat if
 the old descriptions persist. Check the [handshake](#curl-smoke-test) for
-`serverInfo.name` of `nanokvm-remote-control`, version `v1.4.0` for this revision,
+`serverInfo.name` of `nanokvm-remote-control`, version `v1.4.1` for this revision,
 and `instructions`. Look for `observe` in the descriptions and input schemas of
 all three input actions below. Look for `wait_for_screen` and `observe.waitFor`.
 Check for `input_status`, `preflight_text`, `operationId`, `type_text_status` and
 `cancel_type_text`. After reconnecting, check any pending paste first. Use a
 new capture for visual checks because capture IDs belong to the old session.
+
+The [Build 3 discovery checks](mcp-discovery.md) cover the 15 permanent tools
+and include matching tasks for comparing two builds. Clients can identify
+read-only tools such as `screenshot` and `wait_for_screen` via `annotations.readOnlyHint`.
 
 | Task | First choice |
 | --- | --- |
@@ -165,7 +169,8 @@ new capture for visual checks because capture IDs belong to the old session.
 | Open a dialog with variable timing | Include `"observe":{"waitFor":"settled"}` in the action. Inspect the result even on timeout. |
 | Wait without sending input | Use [`wait_for_screen`](#wait_for_screen) for a future change or to let an ongoing transition settle. |
 | Click a control visible in a crop | Pass its original JPEG pixels and `captureId` to `click_mouse` in capture mode. |
-| Recover from a missing image or a transition | Let the UI respond, then use `screenshot` before considering another input attempt. |
+| A wait timed out but returned an image | Check `wait.status` and inspect the JPEG. If it verifies the task, stop. If still moving, use `wait_for_screen`. |
+| Input succeeded but no image arrived | Use `screenshot` once. Never repeat the input to get a picture. |
 | Find past activity or text | When Memory Fabric is available, use `recent_activity` or `search_captures`. |
 
 ## Switches and Tool Availability
@@ -230,7 +235,7 @@ known point and inspect the new screen in one `click_mouse` call.
 
 If the default 150 ms catches a dialog mid-animation, let
 [`press_keys` wait for it to settle](#wait_for_screen). For a predictable
-transition you can still choose a fixed delay.
+menu animation, try a fixed delay of 300–500 ms.
 
 ```json
 {"keys":["ControlLeft","KeyO"],"observe":{"delayMs":350,"timeoutMs":2000}}

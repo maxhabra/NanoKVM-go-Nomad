@@ -1,12 +1,15 @@
 package ai
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // Exercise what a new client receives, including clients that surface only
@@ -17,7 +20,10 @@ func TestMCPDiscovery(t *testing.T) {
 	if init.ServerInfo.Name != "nanokvm-remote-control" || init.ServerInfo.Version != mcpServerVersion {
 		t.Fatalf("server info: %+v", init.ServerInfo)
 	}
-	for _, term := range []string{"USB", "HDMI", "screenshot", "observe", "Memory Fabric", "dispatch", "preflight_text", "input_status", "substitutions"} {
+	for _, term := range []string{
+		"USB", "HDMI", "screenshot", "observe", "Memory Fabric", "dispatch",
+		"preflight_text", "input_status", "substitutions", "captureId", "detectChange", "wait.status",
+	} {
 		if !strings.Contains(init.Instructions, term) {
 			t.Errorf("initialize lacks %q", term)
 		}
@@ -27,14 +33,45 @@ func TestMCPDiscovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Clients that omit initialize.instructions still need the next tool
+	// and the distinction between a read and a host action.
+	readOnly := map[string]bool{
+		"input_status": true, "preflight_text": true, "type_text_status": true,
+		"screenshot": true, "wait_for_screen": true,
+		"media_session_help": true, "media_session_status": true,
+	}
+	links := map[string][]string{
+		"click_mouse":          {"\"mode\":\"capture\"", "captureId", "pixelX", "pixelY", "mode=absolute"},
+		"move_mouse":           {"click_mouse"},
+		"scroll_mouse":         {"screenshot"},
+		"press_keys":           {"type_text", "observe.waitFor"},
+		"screenshot":           {"click_mouse", "captureId"},
+		"wait_for_screen":      {"observe.waitFor", "wait.status"},
+		"input_status":         {"type_text_status"},
+		"preflight_text":       {"canType", "substitutions"},
+		"media_session_help":   {"screenshot"},
+		"media_session_create": {"media_session_help"},
+	}
+	// Measure the fields commonly forwarded to the model, excluding client
+	// wrappers and output schemas. Token counts vary by client and tokenizer.
+	inputBytes := len(init.Instructions)
 	for _, tool := range list.Tools {
 		if tool.Description == "" {
 			t.Errorf("%s has no description", tool.Name)
+		}
+		if got := tool.Annotations != nil && tool.Annotations.ReadOnlyHint; got != readOnly[tool.Name] {
+			t.Errorf("%s readOnlyHint = %t", tool.Name, got)
+		}
+		for _, term := range links[tool.Name] {
+			if !strings.Contains(tool.Description, term) {
+				t.Errorf("%s lacks %q", tool.Name, term)
+			}
 		}
 		data, err := json.Marshal(tool.InputSchema)
 		if err != nil {
 			t.Fatal(err)
 		}
+		inputBytes += len(tool.Name) + len(tool.Description) + len(data)
 		var schema struct {
 			Examples   []json.RawMessage
 			Properties map[string]struct{ Description string }
@@ -69,6 +106,12 @@ func TestMCPDiscovery(t *testing.T) {
 			t.Errorf("%s lacks observation recovery advice", tool.Name)
 		}
 		for _, example := range schema.Examples {
+			if tool.Name == "press_keys" {
+				t.Run("delayed dialog", func(t *testing.T) {
+					testDialogExample(t, example)
+				})
+				continue
+			}
 			if tool.Name == "screenshot" && string(example) != "{}" {
 				t.Fatal("recovery example assumes a known crop")
 			}
@@ -77,6 +120,28 @@ func TestMCPDiscovery(t *testing.T) {
 				t.Errorf("%s example returned no observation", tool.Name)
 			}
 		}
+	}
+	t.Logf("%s, %d tools, %d instruction bytes, %d total input bytes", init.ServerInfo.Version, len(list.Tools), len(init.Instructions), inputBytes)
+}
+
+// Run the advertised shortcut as-is. The first post-input frame is still
+// the old window. One call should deliver the finished dialog without a retry.
+func testDialogExample(t *testing.T, example json.RawMessage) {
+	f := newObservationTest(t, nil)
+	before, after := dialogJPEG(t, 0), dialogJPEG(t, 4)
+	sample := 0
+	captureSnapshot = func(context.Context, SnapshotRequest) (SnapshotHeader, []byte, error) {
+		sample++
+		if sample <= 2 {
+			return waitSample(before, sample)
+		}
+		return waitSample(after, sample)
+	}
+	result := f.call(t, "press_keys", string(example), false)
+	frame := waitResult(t, result, "met")
+	if !frame.OK || !bytes.Equal(result.Content[0].(*mcp.ImageContent).Data, after) ||
+		!frame.Wait.Changed || frame.Wait.Condition != "settled" || len(f.output.writes) != 2 {
+		t.Fatalf("wait=%+v reports=%d", frame.Wait, len(f.output.writes))
 	}
 }
 

@@ -27,7 +27,7 @@ const (
 var validTypingID = regexp.MustCompile(typingIDPattern)
 
 type TypingIDParams struct {
-	OperationID string `json:"operationId" jsonschema:"Reuse the exact ID saved before type_text. For example, after reconnecting send only that operationId, without text or options."`
+	OperationID string `json:"operationId" jsonschema:"Only the original ID saved before type_text, even after reconnect."`
 }
 
 func typingIDSchema() *jsonschema.Schema {

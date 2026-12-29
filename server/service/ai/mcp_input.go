@@ -13,7 +13,7 @@ import (
 )
 
 type PreflightTextParams struct {
-	Text string `json:"text" jsonschema:"The complete proposed text, up to 1024 Unicode code points. Newline maps to Enter and tab to Tab."`
+	Text string `json:"text" jsonschema:"Whole message, up to 1024 Unicode code points. Newline sends Enter and tab sends Tab."`
 }
 
 type KeyboardSettings struct {
@@ -43,8 +43,9 @@ func registerInputDiagnostics(names map[string]struct{}, server *mcp.Server, rem
 	}
 	schema.Examples = []any{PreflightTextParams{Text: "C’est déjà l’été… 🙂"}}
 	registerControlTool(names, server, &mcp.Tool{
-		Name:        "preflight_text",
-		Description: "Preview type_text without sending keys when character support or exact punctuation matters. Stop if canType is false. For exact text, also stop on any proposed substitutions. New typing calls recheck settings. Skip for routine input.",
+		Name: "preflight_text",
+		Description: "Can the saved keyboard layout type this text exactly? Check the entire message without sending keys. Stop if canType=false. For exact text require empty substitutions too. " +
+			"Skip for routine type_text.",
 		InputSchema: schema,
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(_ context.Context, _ *mcp.CallToolRequest, input PreflightTextParams) (*mcp.CallToolResult, PreflightTextResult, error) {
@@ -64,8 +65,9 @@ func registerInputDiagnostics(names map[string]struct{}, server *mcp.Server, rem
 	}
 	empty.Examples = []any{struct{}{}}
 	registerControlTool(names, server, &mcp.Tool{
-		Name:        "input_status",
-		Description: "Read saved keyboard settings, active USB routes and device-wide router counters (including browser input). Counts overlap. Last dispatch error is historical. Cannot verify host layout, Caps Lock, focus or displayed text. Use type_text_status for one paste.",
+		Name: "input_status",
+		Description: "Read saved keyboard layout, pointer mode and USB routes with no arguments. Device-wide counts overlap and include browser input. Errors may be old. " +
+			"Cannot verify host layout, Caps Lock or focus. For one paste use type_text_status.",
 		InputSchema: empty,
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(_ context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, InputStatusResult, error) {
