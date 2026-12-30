@@ -102,6 +102,28 @@ after(async () => {
   await vite.close();
 });
 
+test('only the pausing viewer receives the remainder and another start preserves the deadline', async (t) => {
+  installHandlers();
+  let now = 1000000;
+  t.mock.method(Date, 'now', () => now);
+  const url = `${origin}/api/vm/mouse-jiggler`;
+  const post = (body) => fetchJson(url, { method: 'POST', body: JSON.stringify(body) });
+  assert.equal((await post({ startMs: 1800000 })).data.remainingMs, 1800000);
+  now += 600123;
+  assert.equal((await post({ startMs: 28800000 })).data.remainingMs, 1199877);
+  const pause = await post({ enabled: false });
+  assert.equal(pause.data.pausedMs, 1199877);
+  now += 60000;
+  const off = (await fetchJson(url)).data;
+  assert.equal(off.enabled, false);
+  assert.equal(off.pausedMs, undefined);
+  assert.equal((await post({ startMs: pause.data.pausedMs })).data.remainingMs, 1199877);
+  now += 1199877;
+  assert.equal((await fetchJson(url)).data.enabled, false);
+  assert.equal((await post({ startMs: 0 })).data.enabled, true);
+  assert.equal((await post({ enabled: false })).data.pausedMs, 0);
+});
+
 test('storage media keeps shared files readable and blocks writes until eject', async () => {
   installHandlers();
   let response = await fetchJson(`${origin}/api/storage/media/state`);
@@ -295,12 +317,43 @@ test('mocked development requires both Vite development and mocked mode', () => 
   assert.equal(modules.isMockedDevelopment('production', false), false);
 });
 
+test('English and French menus expose only the supported keyboard layouts', async () => {
+  const { keyboardLayoutGroups } = await vite.ssrLoadModule('/src/lib/keyboard-layouts.ts');
+  assert.deepEqual(keyboardLayoutGroups.en, ['en-US', 'en-GB']);
+  assert.deepEqual(keyboardLayoutGroups.fr, ['fr-CA', 'fr-FR', 'fr-CA-multilingual']);
+});
+
+test('keyboard compatibility starts enabled and persists independently of the layout', async () => {
+  const { hubs } = installHandlers();
+  const layout = `${origin}/api/hid/keyboard-layout`;
+  const toggle = `${origin}/api/hid/compatible-punctuation`;
+  const post = (url, body) => fetchJson(url, { method: 'POST', body: JSON.stringify(body) });
+  try {
+    assert.equal((await fetchJson(layout)).data.compatiblePunctuation, true);
+    assert.equal((await post(toggle, { enabled: false })).code, 0);
+    assert.equal((await post(layout, { layout: 'fr-CA' })).code, 0);
+    assert.equal((await post(toggle, {})).code, -1);
+    assert.deepEqual((await fetchJson(layout)).data, {
+      layout: 'fr-CA',
+      compatiblePunctuation: false
+    });
+    assert.equal((await post(toggle, { enabled: true })).code, 0);
+    assert.deepEqual((await fetchJson(layout)).data, {
+      layout: 'fr-CA',
+      compatiblePunctuation: true
+    });
+  } finally {
+    hubs.dispose();
+  }
+});
+
 test('pointer mode mock exposes an authoritative HID2 profile and strict mutation', async () => {
   const { state, hubs } = installHandlers();
 
   const initial = await fetchJson(`${origin}/api/hid/pointer-mode`);
   assert.deepEqual(initial.data, {
     mode: 'absolute',
+    singleEndpoint: true,
     switching: false,
     degraded: false,
     error: ''

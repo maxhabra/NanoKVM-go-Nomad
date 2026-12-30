@@ -270,6 +270,7 @@ const en = {
       inconsistentVideoMode: 'Play paused. Another video mode is playing.',
       bandwidthWarning:
         'Network bandwidth may be insufficient for the current video settings. Try lowering the bitrate or frame rate.',
+      reconnecting: 'Reconnecting…',
       webrtcConnectionFailed: 'WebRTC could not connect. Please switch to a Direct video mode.',
       webrtcUnavailable: {
         title: 'WebRTC is unavailable',
@@ -325,6 +326,8 @@ const en = {
       layouts: 'Keyboards',
       currentKeyboard: 'Current keyboard',
       virtual: 'Show virtual keyboard',
+      additionalCompatibility: 'Additional Compatability',
+      punctuationReplaced: 'Characters replaced for compatibility ({{total}})',
       canadianMultilingual: 'Canadian Multilingual Standard',
       layoutError: 'Unable to access the target keyboard layout.',
       swapCommandCtrl: 'Swap Cmd and Ctrl',
@@ -935,6 +938,7 @@ const en = {
         webcamUsbDisplay: 'Turn off USB display mode before enabling Webcam.',
         webcamEndpoints: 'Webcam requires two free USB IN endpoints.',
         mouseJiggler: {
+          remaining: 'remaining',
           noMouse: 'Mouse Jiggler cannot run with this layout. Select a mouse mode or turn off single-endpoint mode.',
           title: 'Mouse Jiggler',
           description: 'Prevent the remote host from sleeping',

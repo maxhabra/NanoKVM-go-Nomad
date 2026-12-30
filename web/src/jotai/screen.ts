@@ -26,6 +26,8 @@ export const videoParametersAtom = atom<VideoParameters>({
 
 export const videoStatusAtom = atom<VideoStatus>(VideoStatus.Normal);
 export const videoBandwidthWarningAtom = atom(false);
+export const videoReconnectingAtom = atom(false);
+export const inputReconnectingAtom = atom(false);
 export const webrtcConnectionFailedAtom = atom(false);
 
 export const edidResolutionAtom = atom({ width: 1920, height: 1080 });

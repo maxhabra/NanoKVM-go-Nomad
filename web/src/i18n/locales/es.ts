@@ -276,6 +276,7 @@ const es = {
       inconsistentVideoMode: 'Reproducción en pausa. Se está reproduciendo otro modo de vídeo.',
       bandwidthWarning:
         'Es posible que el ancho de banda de la red no sea suficiente para la configuración de vídeo actual. Prueba a reducir la tasa de bits o de fotogramas.',
+      reconnecting: 'Reconectando…',
       webrtcConnectionFailed:
         'No se pudo establecer la conexión WebRTC. Cambia a un modo de vídeo Direct.',
       webrtcUnavailable: {
@@ -332,6 +333,8 @@ const es = {
       layouts: 'Teclados',
       currentKeyboard: 'Teclado actual',
       virtual: 'Mostrar teclado virtual',
+      additionalCompatibility: 'Compatibilidad adicional',
+      punctuationReplaced: 'Caracteres sustituidos por compatibilidad ({{total}})',
       canadianMultilingual: 'Canadiense multilingüe estándar',
       layoutError: 'No se pudo acceder a la distribución del teclado de destino.',
       swapCommandCtrl: 'Intercambiar Cmd y Ctrl',
@@ -941,6 +944,7 @@ const es = {
         webcamUsbDisplay: 'Desactiva el modo de pantalla USB antes de activar la cámara web.',
         webcamEndpoints: 'La cámara web necesita dos puntos finales USB IN libres.',
         mouseJiggler: {
+          remaining: 'restante',
           noMouse: 'El simulador de movimiento no funciona con esta configuración. Selecciona un modo de ratón o desactiva el modo de punto final único.',
           title: 'Agitador de ratón',
           description: 'Evitar que el host remoto entre en reposo',

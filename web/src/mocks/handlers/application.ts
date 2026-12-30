@@ -8,6 +8,9 @@ import type { MockState } from '../state.ts';
 
 export function createApplicationHandlers(origin: string, state: MockState, hubs: MockHubs) {
   return [
+    http.get(`${origin}/api/application/nomad`, () =>
+      ok({ version: '0.2.7', build: 4, firmware: 'v1.0.10' })
+    ),
     http.get(`${origin}/api/application/version`, () =>
       ok({ current: state.application.current, latest: state.application.latest })
     ),

@@ -11,14 +11,14 @@ import { PointerEventsCap } from './pointer-events-cap.tsx';
 import { Relative } from './relative.tsx';
 import { TouchScreen } from './touch-screen.tsx';
 
-export const Mouse = () => {
+export const Mouse = ({ connected }: { connected: boolean }) => {
   const mouseMode = useAtomValue(mouseModeAtom);
   const { singleEndpoint = false } = useAtomValue(pointerModeDeviceStatusAtom);
   const pointerInputEnabled = useAtomValue(pointerModeInputEnabledAtom);
   const onboardingActive = useAtomValue(onboardingActiveAtom);
   // The onboarding tour shields host-bound pointer input by unmounting the
   // producers; their effect cleanups emit release reports on the way out.
-  const inputEnabled = pointerInputEnabled && !onboardingActive;
+  const inputEnabled = pointerInputEnabled && !onboardingActive && connected;
 
   return (
     <>

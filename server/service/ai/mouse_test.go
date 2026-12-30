@@ -24,29 +24,13 @@ func TestAbsoluteCoordinateClampsToHIDRange(t *testing.T) {
 	}
 }
 
-func TestBuildAbsolutePointerReport(t *testing.T) {
-	report := buildAbsolutePointerReport(0x1234, 0x5678, true, false)
-	want := []byte{0x01, 0x01, 0x34, 0x12, 0x78, 0x56, 0}
-
-	if string(report) != string(want) {
-		t.Fatalf("absolute pointer report = %v, want %v", report, want)
-	}
-}
-
-func TestBuildAbsolutePointerReleaseReport(t *testing.T) {
-	report := buildAbsolutePointerReport(0x1234, 0x5678, false, false)
-	want := []byte{0x01, 0, 0x34, 0x12, 0x78, 0x56, 0}
-
-	if string(report) != string(want) {
-		t.Fatalf("absolute pointer release report = %v, want %v", report, want)
-	}
-}
-
-func TestBuildAbsolutePointerSecondaryButtonReport(t *testing.T) {
-	report := buildAbsolutePointerReport(0x1234, 0x5678, true, true)
-	want := []byte{0x01, 0x03, 0x34, 0x12, 0x78, 0x56, 0}
-
-	if string(report) != string(want) {
-		t.Fatalf("absolute pointer secondary report = %v, want %v", report, want)
+func TestAbsoluteMouseButtons(t *testing.T) {
+	point := absolutePoint(0.5, 1)
+	for _, buttons := range []byte{0, 1, 2, 4, 8, 16} {
+		got := buildPointerReport(&point, buttons, 0)
+		want := []byte{1, buttons, 0, 0x40, 0xff, 0x7f, 0}
+		if string(got) != string(want) {
+			t.Fatalf("absolute pointer report = %v, want %v", got, want)
+		}
 	}
 }

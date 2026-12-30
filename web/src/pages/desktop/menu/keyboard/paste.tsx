@@ -1,11 +1,12 @@
 import { ChangeEvent, useRef, useState } from 'react';
-import { Button, Input, Modal, type InputRef } from 'antd';
+import { Button, Input, message, Modal, type InputRef } from 'antd';
 import clsx from 'clsx';
 import { useSetAtom } from 'jotai';
 import { ClipboardIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { paste } from '@/api/hid';
+import { isInputSuspended } from '@/lib/input-suspension.ts';
 import { isKeyboardEnableAtom } from '@/jotai/keyboard.ts';
 
 const { TextArea } = Input;
@@ -29,6 +30,10 @@ export const Paste = () => {
 
   function submit() {
     if (isLoading || !inputValue) return;
+    if (isInputSuspended()) {
+      setErrMsg(t('screen.reconnecting'));
+      return;
+    }
     setIsLoading(true);
 
     paste(inputValue)
@@ -39,6 +44,9 @@ export const Paste = () => {
           return;
         }
 
+        if (rsp.data?.replacedCount) {
+          message.info(t('keyboard.punctuationReplaced', { total: rsp.data.replacedCount }));
+        }
         setInputValue('');
         setErrMsg('');
         setIsModalOpen(false);

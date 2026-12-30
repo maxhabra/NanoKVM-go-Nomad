@@ -1,4 +1,5 @@
 import { http } from '@/lib/http.ts';
+import type { NomadRelease } from '@/lib/version.ts';
 
 export type ApplicationRegion = 'cn' | 'global';
 
@@ -65,8 +66,14 @@ export function setUpdateServer(
 }
 
 // get application version
-export function getVersion() {
+export function getVersion(): Promise<
+  ApplicationResponse<{ current: string; latest: string; firmware?: string }>
+> {
   return http.get('/api/application/version');
+}
+
+export function getNomadRelease(): Promise<ApplicationResponse<NomadRelease>> {
+  return http.get('/api/application/nomad');
 }
 
 // update application to latest version

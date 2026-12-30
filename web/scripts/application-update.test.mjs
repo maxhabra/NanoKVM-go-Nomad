@@ -108,10 +108,7 @@ test('terminal update results are acknowledged before returning to version check
   );
   assert.match(page, /if \(acknowledgingTerminalRef\.current\) return/);
   assert.match(page, /terminalActionError \|\| updateStatus\.version/);
-  assert.match(
-    page,
-    /terminalActionError \|\| \(pageStatus === 'query-failed' \? undefined : errMsg\)/
-  );
+  assert.match(page, /terminalActionError \|\| errMsg/);
 });
 
 test('successful updates acknowledge idle before refreshing the page once', () => {
@@ -146,14 +143,13 @@ test('page restores authoritative status before requesting version metadata', ()
   assert.match(page, /operationIdRef/);
   assert.match(page, /generationRef/);
   assert.match(page, /const versionRequest = \+\+versionRequestRef\.current/);
-  assert.match(page, /versionRequest !== versionRequestRef\.current/);
   assert.match(
     page,
     /requestGeneration !== generationRef\.current \|\|\s*busyRef\.current \|\|\s*operationIdRef\.current \|\|\s*versionCheckingRef\.current/
   );
   assert.match(
     page,
-    /catch \{[\s\S]*?versionRequest !== versionRequestRef\.current \|\|[\s\S]*?operationIdRef\.current[\s\S]*?return;/
+    /requestGeneration === generationRef\.current &&\s*versionRequest === versionRequestRef\.current &&\s*!operationIdRef\.current/
   );
 });
 
@@ -162,7 +158,7 @@ test('online, offline, preview, and navigation share one busy boundary', () => {
     page,
     /isUpdating \|\|[\s\S]*?isPreviewBusy \|\|[\s\S]*?isSignatureVerificationBusy \|\|[\s\S]*?isAcknowledgingTerminal \|\|[\s\S]*?pageStatus === 'loading'/
   );
-  assert.match(page, /<Preview[\s\S]*?disabled=\{isBusy \|\| isUpdateServerPending\}/);
+  assert.match(page, /<Preview[\s\S]*?disabled=\{isBusy \|\| isUpdateServerPending \|\| pageStatus === 'checking'\}/);
   assert.match(page, /<SignatureVerification[\s\S]*?disabled=\{isBusy\}/);
   assert.match(page, /okButtonProps=\{\{ disabled: !selectedFile \|\| isBusy \}\}/);
   assert.match(page, /settingsBusyLock\.setApplicationBusy\(true\)/);
@@ -257,7 +253,7 @@ test('upload UI requires confirmation and presentation component owns no transpo
   const previewEntry = page.indexOf('<Preview');
   const signatureEntry = page.indexOf('<SignatureVerification', previewEntry);
   const offlineEntry = page.indexOf('onClick={openOfflineUpdate}', signatureEntry);
-  const resultArea = page.indexOf('className="flex min-h-[400px]', offlineEntry);
+  const resultArea = page.indexOf('{pageStatus === \'updating\' && (', offlineEntry);
 
   assert.ok(previewEntry >= 0);
   assert.ok(signatureEntry > previewEntry, 'signature control must appear below Preview');

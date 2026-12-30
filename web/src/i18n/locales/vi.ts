@@ -268,6 +268,7 @@ const vi = {
       inconsistentVideoMode: 'Chơi đã tạm dừng. Một chế độ video khác đang phát.',
       bandwidthWarning:
         'Băng thông mạng có thể không đủ cho cài đặt video hiện tại. Hãy thử giảm tốc độ bit hoặc tốc độ khung hình.',
+      reconnecting: 'Đang kết nối lại…',
       webrtcConnectionFailed:
         'Không thể thiết lập kết nối WebRTC. Vui lòng chuyển sang chế độ video Direct.',
       webrtcUnavailable: {
@@ -322,6 +323,8 @@ const vi = {
       layouts: 'Bàn phím',
       currentKeyboard: 'Bàn phím hiện tại',
       virtual: 'Hiện bàn phím ảo',
+      additionalCompatibility: 'Khả năng tương thích bổ sung',
+      punctuationReplaced: 'Đã thay thế {{total}} ký tự để đảm bảo tương thích',
       canadianMultilingual: 'Chuẩn đa ngôn ngữ Canada',
       layoutError: 'Không thể truy cập bố cục bàn phím của thiết bị đích.',
       swapCommandCtrl: 'Hoán đổi Cmd và Ctrl',
@@ -920,6 +923,7 @@ const vi = {
         webcamUsbDisplay: 'Tắt chế độ màn hình USB trước khi bật webcam.',
         webcamEndpoints: 'Webcam cần hai điểm cuối USB IN còn trống.',
         mouseJiggler: {
+          remaining: 'còn lại',
           noMouse: 'Không thể tự động di chuyển chuột với cấu hình này. Hãy chọn chế độ chuột hoặc tắt chế độ một điểm cuối.',
           title: 'Máy lắc lư chuột',
           description: 'Ngăn máy chủ từ xa ngủ',

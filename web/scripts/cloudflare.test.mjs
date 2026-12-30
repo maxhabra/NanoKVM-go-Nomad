@@ -1,39 +1,13 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import test from 'node:test';
-import vm from 'node:vm';
-import ts from 'typescript';
 
-const root = path.resolve(import.meta.dirname, '..');
+import { testRemoteNetworkService } from './remote-network-checks.mjs';
+import { loadModule } from './test-module.mjs';
+
 const component = 'src/pages/desktop/menu/settings/remote-network/components/cloudflare';
 
-function load(relative, modules = {}, globals = {}) {
-  const filename = path.join(root, relative);
-  const code = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022,
-      jsx: ts.JsxEmit.ReactJSX
-    }
-  }).outputText;
-  const module = { exports: {} };
-  vm.runInNewContext(
-    code,
-    {
-      URL,
-      atob,
-      exports: module.exports,
-      module,
-      require(id) {
-        assert.ok(id in modules, `unexpected import ${id}`);
-        return modules[id];
-      },
-      ...globals
-    },
-    { filename }
-  );
-  return module.exports;
+function load(file, imports, globals) {
+  return loadModule(file, imports, { URL, atob, ...globals });
 }
 
 function mountView(
@@ -320,67 +294,4 @@ test('URL-only saves do not send or replace the stored credential', () => {
   assert.equal(calls[0][1].challenge, 'challenge');
 });
 
-test('Cloudflare ships complete messages for all supported languages', () => {
-  const { cloudflareMessages } = load(`${component}/messages.ts`);
-  const localeSource = fs.readFileSync(path.join(root, 'src/i18n/locale.ts'), 'utf8');
-  const supported = [
-    ...localeSource.match(/supportedLanguageKeys = \[([\s\S]*?)\]/)[1].matchAll(/'([^']+)'/g)
-  ].map((m) => m[1]);
-  assert.deepEqual(Object.keys(cloudflareMessages).sort(), supported.sort());
-  const keys = Object.keys(cloudflareMessages.en).sort();
-  for (const [language, bundle] of Object.entries(cloudflareMessages)) {
-    assert.deepEqual(Object.keys(bundle).sort(), keys, language);
-    for (const value of Object.values(bundle))
-      assert.ok(typeof value === 'string' && value.trim(), language);
-  }
-});
-
-test('Cloudflare protection requires verification when its policy is enabled or missing', async () => {
-  const policy = {
-    ssh: false,
-    tailscale: false,
-    mcp: false,
-    targetPower: false,
-    nanoKVMRestart: false,
-    deleteImage: false,
-    screenTimelapse: false
-  };
-  let enabled = true;
-  const gate = load('src/lib/protection-challenge.ts', {
-    '@/api/auth.ts': {
-      getTwoFactorStatus: async () => ({ code: 0, data: { enabled } }),
-      getTwoFactorProtection: async () => ({
-        code: 0,
-        data: {
-          policy,
-          authorizationExpiresIn: 0,
-          mcpAuthorizationExpiresIn: 0,
-          screenTimelapseAuthorizationExpiresIn: 0
-        }
-      })
-    }
-  });
-  assert.equal(
-    (await gate.resolveProtectionRequiresChallenge('cloudflare')).requireChallenge,
-    true
-  );
-  policy.cloudflare = false;
-  assert.equal(
-    (await gate.resolveProtectionRequiresChallenge('cloudflare')).requireChallenge,
-    false
-  );
-  policy.cloudflare = true;
-  assert.equal(
-    (await gate.resolveProtectionRequiresChallenge('cloudflare')).requireChallenge,
-    true
-  );
-  assert.equal(
-    (await gate.resolveProtectionRequiresChallenge('tailscale')).requireChallenge,
-    false
-  );
-  enabled = false;
-  assert.equal(
-    (await gate.resolveProtectionRequiresChallenge('cloudflare')).requireChallenge,
-    false
-  );
-});
+testRemoteNetworkService('cloudflare', 'Cloudflare');

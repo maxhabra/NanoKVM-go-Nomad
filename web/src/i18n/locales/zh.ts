@@ -253,6 +253,7 @@ const zh = {
       captureDisabled: '视频采集已关闭，请前往“设置 > 设备 > 视频采集”开启。',
       inconsistentVideoMode: '已暂停，其他视频模式正在播放中',
       bandwidthWarning: '当前网络带宽可能不足以承载视频设置，建议降低码率或帧率。',
+      reconnecting: '正在重新连接…',
       webrtcConnectionFailed: 'WebRTC 连接未建立，请切换到 Direct 视频模式。',
       webrtcUnavailable: {
         title: 'WebRTC 不可用',
@@ -304,6 +305,8 @@ const zh = {
       layouts: '键盘',
       currentKeyboard: '当前键盘',
       virtual: '显示虚拟键盘',
+      additionalCompatibility: '增强兼容性',
+      punctuationReplaced: '已为兼容性替换 {{total}} 个字符',
       canadianMultilingual: '加拿大多语言标准',
       layoutError: '无法访问目标设备的键盘布局。',
       swapCommandCtrl: '交换 Cmd 和 Ctrl',
@@ -872,6 +875,7 @@ const zh = {
         webcamUsbDisplay: '请先关闭 USB 显示模式，然后启用摄像头。',
         webcamEndpoints: '摄像头需要两个空闲的 USB IN 端点。',
         mouseJiggler: {
+          remaining: '剩余',
           noMouse: '当前配置无法使用鼠标抖动器。请选择鼠标模式或关闭单端点模式。',
           title: '鼠标抖动',
           description: '防止远程主机休眠',

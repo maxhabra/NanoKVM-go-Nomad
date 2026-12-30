@@ -276,6 +276,7 @@ const fr = {
       inconsistentVideoMode: 'Lecture interrompue. Un autre mode vidéo est en cours de lecture.',
       bandwidthWarning:
         'La bande passante réseau est peut-être insuffisante pour les paramètres vidéo actuels. Essayez de réduire le débit ou la fréquence d’images.',
+      reconnecting: 'Reconnexion…',
       webrtcConnectionFailed:
         'La connexion WebRTC n’a pas pu être établie. Passez à un mode vidéo Direct.',
       webrtcUnavailable: {
@@ -332,6 +333,8 @@ const fr = {
       layouts: 'Claviers',
       currentKeyboard: 'Clavier actuel',
       virtual: 'Afficher le clavier virtuel',
+      additionalCompatibility: 'Compatibilité supplémentaire',
+      punctuationReplaced: 'Caractères remplacés pour assurer la compatibilité ({{total}})',
       canadianMultilingual: 'Canadien multilingue standard',
       layoutError: 'Impossible d’accéder à la disposition du clavier cible.',
       swapCommandCtrl: 'Intervertir Cmd et Ctrl',
@@ -941,6 +944,7 @@ const fr = {
         webcamUsbDisplay: 'Désactivez le mode d’affichage USB avant d’activer la webcam.',
         webcamEndpoints: 'La webcam nécessite deux points de terminaison USB IN libres.',
         mouseJiggler: {
+          remaining: 'restant',
           noMouse: 'Le simulateur de mouvement est indisponible dans cette configuration. Choisissez un mode souris ou désactivez le mode à point de terminaison unique.',
           title: 'Souris Jiggler',
           description: "Empêcher l'hôte distant de dormir",

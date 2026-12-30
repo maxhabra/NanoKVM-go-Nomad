@@ -274,6 +274,7 @@ const ja = {
       inconsistentVideoMode: '再生を一時停止しました。別のビデオモードが再生中です。',
       bandwidthWarning:
         '現在の映像設定に対してネットワーク帯域幅が不足している可能性があります。ビットレートまたはフレームレートを下げてください。',
+      reconnecting: '再接続中…',
       webrtcConnectionFailed:
         'WebRTC 接続を確立できませんでした。Direct 映像モードに切り替えてください。',
       webrtcUnavailable: {
@@ -330,6 +331,8 @@ const ja = {
       layouts: 'キーボード',
       currentKeyboard: '現在のキーボード',
       virtual: '仮想キーボードを表示',
+      additionalCompatibility: '互換性を拡張',
+      punctuationReplaced: '互換性のため {{total}} 文字を置換しました',
       canadianMultilingual: 'カナダ多言語標準',
       layoutError: '対象機器のキーボード配列にアクセスできません。',
       swapCommandCtrl: 'Cmd と Ctrl を入れ替える',
@@ -934,6 +937,7 @@ const ja = {
         webcamUsbDisplay: 'ウェブカメラを有効にする前に USB ディスプレイモードをオフにしてください。',
         webcamEndpoints: 'ウェブカメラには空き USB IN エンドポイントが 2 つ必要です。',
         mouseJiggler: {
+          remaining: '残り',
           noMouse: 'この構成ではマウスジグラーを使用できません。マウスモードを選択するか、単一エンドポイントモードをオフにしてください。',
           title: 'マウスジグラー',
           description: 'リモートホストの休止を防ぐ',

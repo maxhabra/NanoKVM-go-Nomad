@@ -254,9 +254,9 @@ func consumeMemfabJSONValue(decoder *json.Decoder) error {
 }
 
 type mcpController struct {
+	http.Handler
 	mu               sync.Mutex
 	server           *mcp.Server
-	handler          http.Handler
 	bridge           *memfabBridge
 	memoryEnabled    func() (bool, error)
 	controlToolNames map[string]struct{}
@@ -264,15 +264,34 @@ type mcpController struct {
 }
 
 func newMCPController(server *mcp.Server, handler http.Handler, bridge *memfabBridge, memoryEnabled func() (bool, error), controlNames map[string]struct{}) *mcpController {
-	return &mcpController{server: server, handler: handler, bridge: bridge, memoryEnabled: memoryEnabled, controlToolNames: controlNames, memoryTools: make(map[string]memfabToolDescriptor)}
+	c := &mcpController{
+		Handler: handler, server: server, bridge: bridge, memoryEnabled: memoryEnabled,
+		controlToolNames: controlNames, memoryTools: make(map[string]memfabToolDescriptor),
+	}
+	server.AddReceivingMiddleware(c.reconcileMemoryTools)
+	return c
 }
 
-func (c *mcpController) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if err := c.reconcile(r.Context()); err != nil {
-		// Do not include backend errors: they may contain socket or process detail.
-		log.Debug("Memory Fabric tools unavailable on authenticated MCP endpoint")
+// Use the SDK's decoded request so transport setup and permanent controls
+// never queue behind Memory Fabric, even during another session's discovery.
+// Refresh before dispatch so direct memory calls work without a prior list.
+func (c *mcpController) reconcileMemoryTools(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		switch r := req.(type) {
+		case *mcp.ListToolsRequest:
+		case *mcp.CallToolRequest:
+			if _, control := c.controlToolNames[r.Params.Name]; control {
+				return next(ctx, method, req)
+			}
+		default:
+			return next(ctx, method, req)
+		}
+		if err := c.reconcile(ctx); err != nil {
+			// Backend errors can contain socket or process details.
+			log.Debug("Memory Fabric tools unavailable on authenticated MCP endpoint")
+		}
+		return next(ctx, method, req)
 	}
-	c.handler.ServeHTTP(w, r)
 }
 
 func (c *mcpController) reconcile(ctx context.Context) error {

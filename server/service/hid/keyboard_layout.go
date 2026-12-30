@@ -1,6 +1,8 @@
 package hid
 
 import (
+	"strconv"
+
 	"github.com/gin-gonic/gin"
 
 	"NanoKVM-Server/keyboardlayout"
@@ -27,7 +29,7 @@ func (s *Service) GetKeyboardLayout(c *gin.Context) {
 		rsp.ErrRsp(c, -2, "cannot read target keyboard layout")
 		return
 	}
-	rsp.OkRspWithData(c, keyboardLayoutSetting{Layout: layout.ID})
+	rsp.OkRspWithData(c, gin.H{"layout": layout.ID, "compatiblePunctuation": layout.CompatiblePunctuation})
 }
 
 func (s *Service) SetKeyboardLayout(c *gin.Context) {
@@ -46,4 +48,21 @@ func (s *Service) SetKeyboardLayout(c *gin.Context) {
 		return
 	}
 	rsp.OkRspWithData(c, req)
+}
+
+func (s *Service) SetCompatiblePunctuation(c *gin.Context) {
+	var req struct {
+		Enabled *bool `json:"enabled" form:"enabled" validate:"required"`
+	}
+	var rsp proto.Response
+	if err := proto.ParseFormRequest(c, &req); err != nil {
+		rsp.ErrRsp(c, -1, "invalid punctuation setting")
+		return
+	}
+	data := []byte(strconv.FormatBool(*req.Enabled) + "\n")
+	if err := writeAtomicSetting(keyboardlayout.PunctuationPath(s.layoutPath()), data, 0o644); err != nil {
+		rsp.ErrRsp(c, -2, "cannot save punctuation setting")
+		return
+	}
+	rsp.OkRspWithData(c, gin.H{"compatiblePunctuation": *req.Enabled})
 }

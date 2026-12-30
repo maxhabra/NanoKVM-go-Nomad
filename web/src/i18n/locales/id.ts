@@ -274,6 +274,7 @@ const id = {
       inconsistentVideoMode: 'Pemutaran dijeda. Mode video lain sedang diputar.',
       bandwidthWarning:
         'Bandwidth jaringan mungkin tidak cukup untuk pengaturan video saat ini. Coba turunkan bitrate atau frame rate.',
+      reconnecting: 'Menghubungkan kembali…',
       webrtcConnectionFailed:
         'Koneksi WebRTC tidak dapat dibuat. Silakan beralih ke mode video Direct.',
       webrtcUnavailable: {
@@ -330,6 +331,8 @@ const id = {
       layouts: 'Papan ketik',
       currentKeyboard: 'Papan ketik aktif',
       virtual: 'Tampilkan papan ketik virtual',
+      additionalCompatibility: 'Kompatibilitas tambahan',
+      punctuationReplaced: 'Jumlah karakter yang diganti untuk kompatibilitas ({{total}})',
       canadianMultilingual: 'Standar multibahasa Kanada',
       layoutError: 'Tata letak papan ketik perangkat tujuan tidak dapat diakses.',
       swapCommandCtrl: 'Tukar Cmd dan Ctrl',
@@ -936,6 +939,7 @@ const id = {
         webcamUsbDisplay: 'Matikan mode layar USB sebelum mengaktifkan webcam.',
         webcamEndpoints: 'Webcam memerlukan dua endpoint USB IN yang kosong.',
         mouseJiggler: {
+          remaining: 'tersisa',
           noMouse: 'Penggerak mouse tidak dapat berjalan dengan konfigurasi ini. Pilih mode mouse atau matikan mode satu endpoint.',
           title: 'Tikus Jiggler',
           description: 'Mencegah host jarak jauh tertidur',

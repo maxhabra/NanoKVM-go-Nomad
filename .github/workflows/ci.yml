@@ -57,7 +57,7 @@ jobs:
           persist-credentials: false
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - run: ci/scripts/run_with_retry.sh --label apt-update -- apt-get update
-      - run: ci/scripts/run_with_retry.sh --label apt-install-xxd -- apt-get install --yes --no-install-recommends xxd
+      - run: ci/scripts/run_with_retry.sh --label apt-install-tools -- apt-get install --yes --no-install-recommends xxd openssl
       - name: Whitespace errors in HEAD
         run: git diff-tree --check --root -r -m --no-commit-id HEAD
       - name: Python syntax
@@ -78,6 +78,10 @@ jobs:
             fi
           done < <(git grep -IlE '^#!.*(/|env[[:space:]]+)(ba)?sh([[:space:]]|$)')
           test "$shell_syntax_result" -eq 0
+      - name: MCP bridge (loopback)
+        working-directory: support/tools/mcp
+        run: python3 -B -m unittest -v test_bridge
+      - run: bash debhelper/packages/kvmcomm/tests/hid_touchscreen_test.sh
       - run: bash ci/scripts/tests/run_with_retry_test.sh
       - run: bash debhelper/packages/kvmcomm/tests/wifi_band_policy_test.sh
       - name: Package version
@@ -119,7 +123,7 @@ jobs:
         run: |
           ../ci/scripts/run_with_retry.sh --label pnpm-install -- pnpm install --frozen-lockfile
           # Serialized: some suites start short-lived Vite/MSW instances.
-          node --experimental-strip-types --test --test-concurrency=1 scripts/*.test.mjs
+          pnpm test
           pnpm i18n:audit
           pnpm lint
       # build.py is the canonical Web artifact entry point.
@@ -158,13 +162,22 @@ jobs:
             .cache/go/server/pkg/mod
             .cache/go/server/build
           key: server-go-1.26.5-race-${{ hashFiles('server/go.sum') }}
+      - name: Native JPEG test dependencies
+        run: |
+          if ! test -f /usr/include/jpeglib.h; then
+            ci/scripts/run_with_retry.sh --label apt-update -- apt-get update
+            ci/scripts/run_with_retry.sh --label apt-install-jpeg -- apt-get install --yes --no-install-recommends libjpeg62-turbo-dev
+          fi
       - working-directory: server
         run: |
           # KVMIMPL_ALLOW_INIT makes only kvmv_init() succeed in the host test
           # double; every capture/encode entry point still aborts.
           c++ -shared -fPIC -DKVMIMPL_ALLOW_INIT -Iinclude dl_lib/kvmimpl.cpp -o dl_lib/libkvm.so
           ../ci/scripts/run_with_retry.sh --label go-mod-download -- go mod download
-          LD_LIBRARY_PATH="$PWD/dl_lib" go test -race ./...
+          export LD_LIBRARY_PATH="$PWD/dl_lib"
+          go test -race ./...
+          # Exercise the decoder selected by the Go+ build, including truncation and 4K ratios.
+          go test -race -tags nomad_jpeg ./service/ai
       - if: always()
         run: chown -R "$(stat -c %u:%g "$GITHUB_WORKSPACE/..")" "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
 

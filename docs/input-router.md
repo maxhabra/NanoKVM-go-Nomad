@@ -179,12 +179,11 @@ compatibility adapter converts keyboard, relative pointer, absolute mouse, stylu
 touchscreen reports into version 1 events before routing. New browser capture code must use the
 input-router protocol directly.
 
-Server-side producers use the same router through virtual source sessions: paste and AI actions
-use virtual keyboard or virtual pointer, the mouse jiggler uses virtual pointer, and legacy HID
-queues use virtual keyboard, virtual pointer, or virtual touchscreen. These producers therefore
-share validation, ownership, release, recovery, and trace behavior with browser input. Gadget
-open/close, descriptor setup, and full-device reset remain direct device-management operations;
-they are not input events and do not enter this route.
+Paste, MCP, Mouse Jiggler and the legacy HID queues share the browser input router's
+validation, dispatch and tracing. Successful user keyboard and mouse reports update the
+idle timer. Automatic nudges carry no buttons, take no ownership and require no release.
+The router skips a nudge if a mouse button is held or new input arrived before dispatch.
+USB setup and full-device resets run separately.
 
 Each control WebSocket receives a unique input session ID. The router keeps the latest report
 from every session for each logical route. When a session disconnects, its state is removed; the
@@ -261,12 +260,15 @@ unrelated devices.
 WebHID raw reports are rejected until an explicit device profile registers their meaning and
 destination; arbitrary browser reports are never forwarded directly to a gadget endpoint.
 
-Every route declares how a transient Gadget timeout is recovered. Keyboard state can be repeated
-safely. Absolute mouse, stylus, and touchscreen reports are repeated only for button,
-tip, or contact-topology transitions. Relative-pointer button recovery clears X/Y/wheel so motion
-cannot be duplicated. Replaceable coordinate-only frames are recorded as `backpressure-drop` and
-left for the next frame or touchscreen heartbeat to supersede; they are not misclassified as
-protocol rejects.
+Each route defines how to recover from a transient USB timeout. MCP and the jiggler
+report failure if recovery would drop the requested input or substitute different bytes.
+Keyboard state can be repeated safely. The absolute mouse, stylus and touchscreen routes
+retry button, tip and contact changes. Absolute mouse retries clear wheel deltas
+to prevent duplicate scrolling. MCP returns an error on a wheel timeout.
+For streamed input, relative-pointer recovery
+preserves button changes and clears the deltas to avoid repeating motion or scrolling.
+The router records dropped, replaceable frames as `backpressure-drop` and
+waits for the next frame or touchscreen heartbeat.
 
 ## Debugging
 

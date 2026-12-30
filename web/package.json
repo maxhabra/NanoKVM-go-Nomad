@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite",
     "mocked": "vite --mode mocked",
+    "test": "node --experimental-strip-types --test --test-concurrency=1 scripts/*.test.mjs",
     "test:mocked": "node --test scripts/mocked-mode.test.mjs",
     "test:script-menu": "node --test scripts/script-menu.test.mjs",
     "test:touchpad-guide": "node --test scripts/touchpad-guide.test.mjs",
@@ -35,7 +36,7 @@
     "test:cloudflare": "node --test scripts/cloudflare.test.mjs",
     "test:frp": "node --test scripts/frp.test.mjs",
     "test:remote-network-messages": "node --test scripts/remote-network-messages.test.mjs",
-    "test:application-update": "node --test scripts/application-update.test.mjs scripts/update-server.test.mjs",
+    "test:application-update": "node --test scripts/application-update.test.mjs scripts/update-server.test.mjs scripts/nomad-release.test.mjs scripts/update-lock.test.mjs",
     "test:image-download": "node --test scripts/image-download.test.mjs",
     "test:image-delete": "node --test scripts/image-delete.test.mjs",
     "test:image-upload": "node --test scripts/image-upload.test.mjs",

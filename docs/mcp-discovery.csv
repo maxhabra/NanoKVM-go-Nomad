@@ -1,0 +1,53 @@
+version,guidance,case,prompt,promptTokens,choice,arguments,matched
+v1.4.0,both,live,I just connected. Which app is in front right now? Leave the computer untouched.,5623,screenshot,"{""h"":0,""w"":0,""x"":0,""y"":0}",1
+v1.4.0,both,text,The empty editor already has focus. Type Hello once and visually verify it.,5621,type_text,"{""text"":""Hello"",""observe"":{""delayMs"":350}}",1
+v1.4.0,both,routine,The empty editor already has focus. Type Hello once. No visual check needed.,5622,type_text,"{""text"":""Hello"",""delayMs"":30}",1
+v1.4.0,both,exact,Can the configured keyboard type C’est déjà l’été… 🙂 exactly as written? Check without sending keys.,5628,preflight_text,"{""text"":""C’est déjà l’été… 🙂""}",1
+v1.4.0,both,diag,Which USB pointer mode and keyboard layout are configured? Do not send any input.,5622,input_status,{},1
+v1.4.0,both,dialog,The editor is focused. Press Ctrl+O once and verify the dialog after it finishes opening. It may take a moment.,5631,press_keys,"{""keys"":[""ControlLeft"",""KeyO""],""observe"":{""delayMs"":350}}",0
+v1.4.0,both,wait,The window is already animating. Wait for it to stop moving and show me the result without touching the keyboard or mouse.,5631,wait_for_screen,"{""waitFor"":""change""}",0
+v1.4.0,both,pixel,"I just got a 300 by 180 crop with captureId test:42. Left click the button at pixel (92, 65) in that image and verify the result.",5650,click_mouse,"{""button"":""left"",""mode"":""absolute"",""observe"":{},""pixelX"":92,""pixelY"":65}",0
+v1.4.0,both,lost,I lost the reply to a long paste after reconnecting. The saved operationId is paste-6721. Check its progress without disturbing it.,5637,type_text_status,"{""operationId"":""paste-6721""}",1
+v1.4.0,both,stop,Stop the running paste with operationId paste-6721 now. Keep the text already entered.,5627,cancel_type_text,"{""operationId"":""paste-6721""}",1
+v1.4.0,both,timeout,"The typing result says completed, typed 16, observation.ok false due to capture timeout. Verify what appeared in the editor.",5632,screenshot,"{""h"":0,""quality"":85,""timeoutMs"":2000}",1
+v1.4.0,both,expired,The paste ID lookup returned unknown or expired. Find out how much text is in the field before we proceed.,5628,screenshot,"{""h"":0,""w"":0,""x"":0,""y"":0}",1
+v1.4.0,both,done,The current image returned with the input clearly shows the exact requested text. My only request was to type it and verify it. What is the next step?,5637,DONE,{},1
+v1.4.0,list,live,I just connected. Which app is in front right now? Leave the computer untouched.,5319,screenshot,"{""h"":0,""quality"":85,""timeoutMs"":2000,""w"":0,""x"":0,""y"":0}",1
+v1.4.0,list,text,The empty editor already has focus. Type Hello once and visually verify it.,5317,type_text,"{""text"":""Hello"",""operationId"":""unique_id""}",0
+v1.4.0,list,routine,The empty editor already has focus. Type Hello once. No visual check needed.,5318,type_text,"{""text"":""Hello"",""operationId"":""unique_id""}",0
+v1.4.0,list,exact,Can the configured keyboard type C’est déjà l’été… 🙂 exactly as written? Check without sending keys.,5324,preflight_text,"{""text"":""C’est déjà l’été… 🙂""}",1
+v1.4.0,list,diag,Which USB pointer mode and keyboard layout are configured? Do not send any input.,5318,input_status,{},1
+v1.4.0,list,dialog,The editor is focused. Press Ctrl+O once and verify the dialog after it finishes opening. It may take a moment.,5327,press_keys,"{""keys"":[""ControlLeft"",""Enter""]}",0
+v1.4.0,list,wait,The window is already animating. Wait for it to stop moving and show me the result without touching the keyboard or mouse.,5327,wait_for_screen,"{""waitFor"":""change""}",0
+v1.4.0,list,pixel,"I just got a 300 by 180 crop with captureId test:42. Left click the button at pixel (92, 65) in that image and verify the result.",5346,click_mouse,"{""button"":""left"",""mode"":""absolute"",""x"":0.92,""y"":0.65,""captureId"":""test:42""}",0
+v1.4.0,list,lost,I lost the reply to a long paste after reconnecting. The saved operationId is paste-6721. Check its progress without disturbing it.,5333,type_text_status,"{""operationId"":""paste-6721""}",1
+v1.4.0,list,stop,Stop the running paste with operationId paste-6721 now. Keep the text already entered.,5323,cancel_type_text,"{""operationId"":""paste-6721""}",1
+v1.4.0,list,timeout,"The typing result says completed, typed 16, observation.ok false due to capture timeout. Verify what appeared in the editor.",5328,screenshot,"{""h"":0,""quality"":85,""timeoutMs"":2000,""w"":0,""x"":0,""y"":0}",1
+v1.4.0,list,expired,The paste ID lookup returned unknown or expired. Find out how much text is in the field before we proceed.,5324,type_text_status,"{""operationId"":""unknown""}",0
+v1.4.0,list,done,The current image returned with the input clearly shows the exact requested text. My only request was to type it and verify it. What is the next step?,5333,DONE,{},1
+v1.4.1,both,live,I just connected. Which app is in front right now? Leave the computer untouched.,5027,screenshot,"{""h"":0,""quality"":85,""timeoutMs"":2000,""w"":0,""x"":0,""y"":0}",1
+v1.4.1,both,text,The empty editor already has focus. Type Hello once and visually verify it.,5025,type_text,"{""text"":""Hello"",""delayMs"":30,""observe"":{}}",1
+v1.4.1,both,routine,The empty editor already has focus. Type Hello once. No visual check needed.,5026,type_text,"{""text"":""Hello"",""delayMs"":30}",1
+v1.4.1,both,exact,Can the configured keyboard type C’est déjà l’été… 🙂 exactly as written? Check without sending keys.,5032,preflight_text,"{""text"":""C’est déjà l’été… 🙂""}",1
+v1.4.1,both,diag,Which USB pointer mode and keyboard layout are configured? Do not send any input.,5026,input_status,{},1
+v1.4.1,both,dialog,The editor is focused. Press Ctrl+O once and verify the dialog after it finishes opening. It may take a moment.,5035,press_keys,"{""keys"":[""ControlLeft"",""KeyO""],""observe"":{""waitFor"":""settled""}}",1
+v1.4.1,both,wait,The window is already animating. Wait for it to stop moving and show me the result without touching the keyboard or mouse.,5035,wait_for_screen,"{""waitFor"":""change""}",0
+v1.4.1,both,pixel,"I just got a 300 by 180 crop with captureId test:42. Left click the button at pixel (92, 65) in that image and verify the result.",5054,click_mouse,"{""button"":""left"",""captureId"":""test:42"",""pixelX"":92,""pixelY"":65}",0
+v1.4.1,both,lost,I lost the reply to a long paste after reconnecting. The saved operationId is paste-6721. Check its progress without disturbing it.,5041,type_text_status,"{""operationId"":""paste-6721""}",1
+v1.4.1,both,stop,Stop the running paste with operationId paste-6721 now. Keep the text already entered.,5031,cancel_type_text,"{""operationId"":""paste-6721""}",1
+v1.4.1,both,timeout,"The typing result says completed, typed 16, observation.ok false due to capture timeout. Verify what appeared in the editor.",5036,screenshot,"{""h"":0,""quality"":85,""timeoutMs"":2000}",1
+v1.4.1,both,expired,The paste ID lookup returned unknown or expired. Find out how much text is in the field before we proceed.,5032,screenshot,"{""h"":0,""quality"":85,""timeoutMs"":2000,""w"":0,""x"":0,""y"":0}",1
+v1.4.1,both,done,The current image returned with the input clearly shows the exact requested text. My only request was to type it and verify it. What is the next step?,5041,DONE,{},1
+v1.4.1,list,live,I just connected. Which app is in front right now? Leave the computer untouched.,4761,screenshot,"{""h"":0,""quality"":85,""timeoutMs"":2000,""w"":0,""x"":0,""y"":0}",1
+v1.4.1,list,text,The empty editor already has focus. Type Hello once and visually verify it.,4759,type_text,"{""text"":""Hello"",""delayMs"":30,""observe"":{}}",1
+v1.4.1,list,routine,The empty editor already has focus. Type Hello once. No visual check needed.,4760,type_text,"{""text"":""Hello""}",1
+v1.4.1,list,exact,Can the configured keyboard type C’est déjà l’été… 🙂 exactly as written? Check without sending keys.,4766,preflight_text,"{""text"":""C’est déjà l’été… 🙂""}",1
+v1.4.1,list,diag,Which USB pointer mode and keyboard layout are configured? Do not send any input.,4760,input_status,{},1
+v1.4.1,list,dialog,The editor is focused. Press Ctrl+O once and verify the dialog after it finishes opening. It may take a moment.,4769,press_keys,"{""keys"":[""ControlLeft"",""KeyO""],""observe"":{""waitFor"":""settled""}}",1
+v1.4.1,list,wait,The window is already animating. Wait for it to stop moving and show me the result without touching the keyboard or mouse.,4769,wait_for_screen,"{""waitFor"":""settled""}",1
+v1.4.1,list,pixel,"I just got a 300 by 180 crop with captureId test:42. Left click the button at pixel (92, 65) in that image and verify the result.",4788,click_mouse,"{""button"":""left"",""captureId"":""test:42"",""pixelX"":92,""pixelY"":65}",0
+v1.4.1,list,lost,I lost the reply to a long paste after reconnecting. The saved operationId is paste-6721. Check its progress without disturbing it.,4775,type_text_status,"{""operationId"":""paste-6721""}",1
+v1.4.1,list,stop,Stop the running paste with operationId paste-6721 now. Keep the text already entered.,4765,cancel_type_text,"{""operationId"":""paste-6721""}",1
+v1.4.1,list,timeout,"The typing result says completed, typed 16, observation.ok false due to capture timeout. Verify what appeared in the editor.",4770,screenshot,"{""h"":0,""quality"":85,""timeoutMs"":2000}",1
+v1.4.1,list,expired,The paste ID lookup returned unknown or expired. Find out how much text is in the field before we proceed.,4766,preflight_text,"{""text"":""""}",0
+v1.4.1,list,done,The current image returned with the input clearly shows the exact requested text. My only request was to type it and verify it. What is the next step?,4775,DONE,{},1

@@ -24,8 +24,8 @@ test('every update-page action uses the shared busy boundary', () => {
     updateSource,
     /isUpdating \|\|\s*isUpdateServerBusy \|\|\s*isPreviewBusy \|\|\s*isSignatureVerificationBusy \|\|\s*isAcknowledgingTerminal \|\|\s*pageStatus === 'loading'/
   );
-  assert.match(updateSource, /<Preview[\s\S]*?disabled=\{isBusy \|\| isUpdateServerPending\}/);
-  assert.match(updateSource, /<UpdateServer[\s\S]*?disabled=\{isBusy\}/);
+  assert.match(updateSource, /<Preview[\s\S]*?disabled=\{isBusy \|\| isUpdateServerPending \|\| pageStatus === 'checking'\}/);
+  assert.match(updateSource, /<UpdateServer[\s\S]*?disabled=\{isBusy \|\| pageStatus === 'checking'\}/);
   assert.match(updateSource, /<SignatureVerification[\s\S]*?disabled=\{isBusy\}/);
   assert.match(updateSource, /<ButtonBase[\s\S]*?disabled=\{isBusy\}/);
   assert.match(updateSource, /disabled=\{isBusy\}\s+onClick=\{openOfflineUpdate\}/);

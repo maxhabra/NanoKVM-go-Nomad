@@ -370,3 +370,24 @@ func min(a, b int) int {
 	}
 	return b
 }
+
+func TestSearchCapturesAdvertisedFilters(t *testing.T) {
+	db := mcpTestDB(t)
+	if _, err := ingest.StoreObservation(db, loadOCRExample(t)); err != nil {
+		t.Fatal(err)
+	}
+	for args, want := range map[string]int{
+		`{"query":"MaixCAM","appName":"screen","limit":1}`: 1,
+		`{"query":"MaixCAM","appName":"missing"}`:          0,
+		`{"since":"2027-01-01T00:00:00+08:00"}`:            0,
+		`{"until":"2025-01-01T00:00:00+08:00"}`:            0,
+	} {
+		res, err := callTool(db, "search_captures", json.RawMessage(args))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := len(res.(map[string]any)["results"].([]map[string]any)); got != want {
+			t.Errorf("search_captures(%s) returned %d matches, want %d", args, got, want)
+		}
+	}
+}

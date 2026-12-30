@@ -10,6 +10,7 @@ type UpdateServerProps = {
   checkForUpdates: () => void;
   disabled: boolean;
   onBusyChange: (busy: boolean) => void;
+  onServerChange: (server: string) => void;
   onPendingChange: (pending: boolean) => void;
 };
 
@@ -17,6 +18,7 @@ export const UpdateServer = ({
   checkForUpdates,
   disabled,
   onBusyChange,
+  onServerChange,
   onPendingChange
 }: UpdateServerProps) => {
   const { t } = useTranslation();
@@ -40,6 +42,7 @@ export const UpdateServer = ({
       }
       setServer(rsp.data.server || OFFICIAL_UPDATE_SERVER);
       setSavedServer(rsp.data.server);
+      onServerChange(rsp.data.server);
       setIsEnabled(rsp.data.server !== '');
     } catch {
       if (requestId === requestIdRef.current) setError('loadFailed');
@@ -49,7 +52,7 @@ export const UpdateServer = ({
         onBusyChange(false);
       }
     }
-  }, [onBusyChange]);
+  }, [onBusyChange, onServerChange]);
 
   useEffect(() => {
     void load();
@@ -75,6 +78,7 @@ export const UpdateServer = ({
       }
       if (rsp.data.server) setServer(rsp.data.server);
       setSavedServer(rsp.data.server);
+      onServerChange(rsp.data.server);
       setIsEnabled(rsp.data.server !== '');
       changed = true;
     } catch {

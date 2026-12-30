@@ -274,6 +274,7 @@ const nl = {
       inconsistentVideoMode: 'Afspelen gepauzeerd. Er wordt een andere videomodus afgespeeld.',
       bandwidthWarning:
         'De netwerkbandbreedte is mogelijk onvoldoende voor de huidige video-instellingen. Probeer de bitrate of framesnelheid te verlagen.',
+      reconnecting: 'Opnieuw verbinden…',
       webrtcConnectionFailed:
         'De WebRTC-verbinding kon niet worden gemaakt. Schakel over naar een Direct-videomodus.',
       webrtcUnavailable: {
@@ -332,6 +333,8 @@ const nl = {
       layouts: 'Toetsenborden',
       currentKeyboard: 'Huidig toetsenbord',
       virtual: 'Virtueel toetsenbord tonen',
+      additionalCompatibility: 'Extra compatibiliteit',
+      punctuationReplaced: 'Aantal tekens vervangen voor compatibiliteit ({{total}})',
       canadianMultilingual: 'Canadees meertalig standaard',
       layoutError: 'De toetsenbordindeling van het doelapparaat is niet toegankelijk.',
       swapCommandCtrl: 'Cmd en Ctrl omwisselen',
@@ -939,6 +942,7 @@ const nl = {
         webcamUsbDisplay: 'Schakel de USB-schermmodus uit voordat je de webcam inschakelt.',
         webcamEndpoints: 'De webcam heeft twee vrije USB-IN-eindpunten nodig.',
         mouseJiggler: {
+          remaining: 'resterend',
           noMouse: 'De muisbeweger werkt niet met deze indeling. Kies een muismodus of schakel de modus met één eindpunt uit.',
           title: 'Muisschommel',
           description: 'Voorkom dat de externe host in slaap valt',

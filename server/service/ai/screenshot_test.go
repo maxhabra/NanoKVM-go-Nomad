@@ -703,10 +703,11 @@ func TestScreenshotHandlerPassesContextAndReturnsCaptureMetadata(t *testing.T) {
 			}
 			return successfulSnapshotHeader(0), nil, nil
 		}
-		if request.Quality != 88 || request.X != 1 || request.Y != 2 || request.W != 3 || request.H != 4 {
+		if request.Quality != 88 || request.X != 0 || request.Y != 2 || request.W != 32 || request.H != 32 {
 			t.Fatalf("unexpected handler request: %#v", request)
 		}
 		header := successfulSnapshotHeader(len(jpeg))
+		header.Width, header.Height = request.W, request.H
 		header.SessionID = "session"
 		header.CaptureID = "session:44"
 		header.CapturedAt = "2026-07-14T12:00:00+08:00"
@@ -714,7 +715,7 @@ func TestScreenshotHandlerPassesContextAndReturnsCaptureMetadata(t *testing.T) {
 		return header, jpeg, nil
 	}
 
-	result, output, err := screenshotHandler(nil)(ctx, nil, ScreenshotParams{
+	result, output, err := new(Remote).screenshotHandler(nil)(ctx, nil, ScreenshotParams{
 		Quality: 88,
 		X:       1,
 		Y:       2,

@@ -2,69 +2,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import vm from 'node:vm';
-import ts from 'typescript';
 
-const inputRouterFile = path.resolve(import.meta.dirname, '../src/lib/input-router.ts');
-const inputRegionFile = path.resolve(import.meta.dirname, '../src/lib/input-region.ts');
+import { loadInputRouter } from './input-router-fixture.mjs';
+import { loadModule } from './test-module.mjs';
 
 function loadInputRegionRegistry() {
-  const source = fs.readFileSync(inputRegionFile, 'utf8');
-  const output = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-    fileName: inputRegionFile
-  }).outputText;
-  const module = { exports: {} };
-
-  vm.runInNewContext(output, { exports: module.exports, module }, { filename: inputRegionFile });
-  return module.exports;
-}
-
-function loadInputRouter() {
-  const frames = [];
-  const handlers = new Map();
-  const connectionStateHandlers = [];
-  const source = fs.readFileSync(inputRouterFile, 'utf8');
-  const output = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-    fileName: inputRouterFile
-  }).outputText;
-  const module = { exports: {} };
-
-  vm.runInNewContext(
-    output,
-    {
-      exports: module.exports,
-      module,
-      TextEncoder,
-      performance: { now: () => 1234 },
-      require(specifier) {
-        if (specifier === '@/lib/websocket.ts') {
-          return {
-            MessageEvent: { InputRouter: 3, InputCaptureDebug: 4 },
-            client: {
-              send(frame) {
-                frames.push(Uint8Array.from(frame));
-                return true;
-              },
-              on(type, handler) {
-                handlers.set(type, handler);
-                return () => handlers.delete(type);
-              },
-              onConnectionState(handler) {
-                connectionStateHandlers.push(handler);
-                return () => {};
-              }
-            }
-          };
-        }
-        throw new Error(`Unexpected require(${specifier})`);
-      }
-    },
-    { filename: inputRouterFile }
-  );
-
-  return { ...module.exports, frames, handlers, connectionStateHandlers };
+  return loadModule('src/lib/input-region.ts');
 }
 
 function header(frame) {
@@ -267,21 +210,11 @@ test('absolute pointer preserves mode transitions and hover movement', () => {
 
 test('Follow Mouse routes clicks, drags and wheel events through an exposed endpoint', () => {
   function loadSource(file, dependencies = {}) {
-    const filename = path.resolve(import.meta.dirname, '../src', file);
-    const { outputText } = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-      fileName: filename
+    return loadModule('src/' + file, (name) => {
+      if (name.startsWith('@/jotai/')) return atoms;
+      if (Object.hasOwn(dependencies, name)) return dependencies[name];
+      throw new Error('Unexpected import ' + name);
     });
-    const exports = {};
-    vm.runInNewContext(outputText, {
-      exports,
-      require(name) {
-        if (name.startsWith('@/jotai/')) return atoms;
-        if (name in dependencies) return dependencies[name];
-        throw new Error('Unexpected import ' + name);
-      }
-    }, { filename });
-    return exports;
   }
 
   const atoms = {

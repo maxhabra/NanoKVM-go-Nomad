@@ -25,11 +25,12 @@ const maxLatestMetadataBytes int64 = 64 << 10
 const latestMetadataTimeout = 15 * time.Second
 
 type Latest struct {
-	Version string `json:"version"`
-	Name    string `json:"name"`
-	Sha512  string `json:"sha512"`
-	Size    int64  `json:"size"`
-	Url     string `json:"-"`
+	Version  string          `json:"version"`
+	Name     string          `json:"name"`
+	Sha512   string          `json:"sha512"`
+	Size     int64           `json:"size"`
+	Firmware json.RawMessage `json:"firmware"`
+	Url      string          `json:"-"`
 }
 
 var currentVersionForVersion = CurrentVersion
@@ -47,9 +48,16 @@ func (s *Service) GetVersion(c *gin.Context) {
 	}
 	latestVersion := normalizeVersion(latest.Version)
 
+	// Firmware is optional display metadata. Ignore unknown formats without
+	// changing which update manifests the installer accepts.
+	var firmware string
+	if json.Unmarshal(latest.Firmware, &firmware) != nil || validateLatestVersion(normalizeLatestVersion(firmware)) != nil {
+		firmware = ""
+	}
 	rsp.OkRspWithData(c, &proto.GetVersionRsp{
-		Current: currentVersion,
-		Latest:  latestVersion,
+		Firmware: firmware,
+		Current:  currentVersion,
+		Latest:   latestVersion,
 	})
 	log.Debugf("current version: %s, latest version: %s", currentVersion, latestVersion)
 }

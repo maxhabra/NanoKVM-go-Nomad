@@ -54,8 +54,28 @@ func TestToolListWireContract(t *testing.T) {
 		if tool.InputSchema["type"] != "object" {
 			t.Fatalf("%s schema=%#v", tool.Name, tool.InputSchema)
 		}
-		if _, ok := tool.InputSchema["properties"].(map[string]any); !ok {
+		props, ok := tool.InputSchema["properties"].(map[string]any)
+		if !ok {
 			t.Fatalf("%s properties=%T", tool.Name, tool.InputSchema["properties"])
+		}
+		for name, prop := range props {
+			field, _ := prop.(map[string]any)
+			if desc, _ := field["description"].(string); desc == "" {
+				t.Errorf("%s.%s lacks guidance", tool.Name, name)
+			}
+		}
+		switch tool.Name {
+		case "current_context", "read_recent_capture", "search_captures":
+			if !strings.Contains(tool.Description, "stored") {
+				t.Errorf("%s must distinguish stored OCR from the live screen", tool.Name)
+			}
+		}
+		if tool.Name == "search_captures" {
+			for _, name := range []string{"query", "since", "until", "appName", "limit"} {
+				if props[name] == nil {
+					t.Errorf("missing search_captures filter %s", name)
+				}
+			}
 		}
 	}
 	if strings.Contains(response.Body.String(), "jsonrpc") || strings.Contains(response.Body.String(), "Mcp-Session-Id") {

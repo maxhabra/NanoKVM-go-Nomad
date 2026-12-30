@@ -1,26 +1,10 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import vm from 'node:vm';
-import ts from 'typescript';
 
-function loadTypeScriptModule(file) {
-  const source = fs.readFileSync(file, 'utf8');
-  const output = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022
-    },
-    fileName: file
-  }).outputText;
-  const module = { exports: {} };
+import { loadModule } from './test-module.mjs';
 
-  vm.runInNewContext(output, { exports: module.exports, module }, { filename: file });
-  return module.exports;
-}
-
-const menuIconItems = loadTypeScriptModule(
+const menuIconItems = loadModule(
   path.resolve(
     import.meta.dirname,
     '../src/pages/desktop/menu/settings/appearance/menu-icon-items.ts'

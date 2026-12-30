@@ -219,15 +219,55 @@ func toolsList() []toolDescriptor {
 	mk := func(name, desc string, props map[string]any) toolDescriptor {
 		return toolDescriptor{Name: name, Description: desc, InputSchema: map[string]any{"type": "object", "properties": props}}
 	}
+	field := func(kind, description string) map[string]any {
+		return map[string]any{"type": kind, "description": description}
+	}
+	stringsField := func(description string) map[string]any {
+		return map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": description}
+	}
+	since := field("string", "Inclusive start timestamp. Use the stored time zone and format.")
+	until := field("string", "Inclusive end timestamp. Use the stored time zone and format.")
+	superseded := field("boolean", "Include superseded entries (default false).")
+	app := field("string", "Case-insensitive part of the stored application name.")
 	return []toolDescriptor{
-		mk("list_memories", "List memory files.", map[string]any{"include_dormant": map[string]string{"type": "boolean"}, "include_archived": map[string]string{"type": "boolean"}}),
-		mk("read_memory", "Read a memory file.", map[string]any{"path": map[string]string{"type": "string"}, "since": map[string]string{"type": "string"}, "until": map[string]string{"type": "string"}, "tags": map[string]any{"type": "array", "items": map[string]string{"type": "string"}}, "tail_n": map[string]string{"type": "number"}}),
-		mk("search", "Search compressed memory.", map[string]any{"query": map[string]string{"type": "string"}, "paths": map[string]any{"type": "array", "items": map[string]string{"type": "string"}}, "since": map[string]string{"type": "string"}, "until": map[string]string{"type": "string"}, "top_k": map[string]string{"type": "number"}, "include_superseded": map[string]string{"type": "boolean"}}),
-		mk("recent_activity", "Recent memory activity.", map[string]any{"since": map[string]string{"type": "string"}, "limit": map[string]string{"type": "number"}, "prefix_filter": map[string]any{"type": "array", "items": map[string]string{"type": "string"}}, "include_superseded": map[string]string{"type": "boolean"}}),
-		mk("read_recent_capture", "Read a recent OCR-backed capture observation.", map[string]any{"at": map[string]string{"type": "string"}, "app_name": map[string]string{"type": "string"}, "title": map[string]string{"type": "string"}, "include_raw_text": map[string]string{"type": "boolean"}, "include_blocks": map[string]string{"type": "boolean"}}),
-		mk("search_captures", "Search OCR-backed capture observations.", map[string]any{"query": map[string]string{"type": "string"}}),
-		mk("current_context", "Current OCR-backed screen context.", map[string]any{}),
-		mk("get_schema", "Return memory schema.", map[string]any{}),
+		mk("list_memories", "List active Memory Fabric files and their metadata. Use a returned path with read_memory.", map[string]any{
+			"include_dormant":  field("boolean", "Also list dormant files."),
+			"include_archived": field("boolean", "Also list archived files."),
+		}),
+		mk("read_memory", "Read entries from one stored memory file. Filter by time or tags before taking the last entries.", map[string]any{
+			"path":  field("string", "Filename from list_memories, without directories."),
+			"since": since, "until": until,
+			"tags":   stringsField("Match any listed tag."),
+			"tail_n": field("number", "Keep the last N matching entries. Use a positive integer."),
+		}),
+		mk("search", "Search stored memory entries by keyword. For words seen on screen use search_captures.", map[string]any{
+			"query": field("string", "Keywords in stored memories."),
+			"paths": stringsField("Limit to matching file paths or globs, e.g. project-*.md."),
+			"since": since, "until": until,
+			"top_k":              field("number", "Maximum matches, integer 1–50 (default 5)."),
+			"include_superseded": superseded,
+		}),
+		mk("recent_activity", "Browse stored memory entries newest first when the keywords are unknown.", map[string]any{
+			"since":              since,
+			"limit":              field("number", "Maximum entries, integer 1–100 (default 20)."),
+			"prefix_filter":      stringsField("Memory file prefixes, e.g. project-."),
+			"include_superseded": superseded,
+		}),
+		mk("read_recent_capture", "Read the latest matching stored OCR observation. Use screenshot to verify the live display.", map[string]any{
+			"at":               field("string", "At or before this RFC 3339 timestamp, e.g. captured_at from search_captures."),
+			"app_name":         app,
+			"title":            field("string", "Case-insensitive part of the stored title."),
+			"include_raw_text": field("boolean", "Include raw OCR text (default false)."),
+			"include_blocks":   field("boolean", "Include OCR blocks and their positions (default false)."),
+		}),
+		mk("search_captures", "Find text in stored OCR history. Pass a result's captured_at to read_recent_capture as at for details.", map[string]any{
+			"query": field("string", "Words seen on screen, e.g. build failed."),
+			"since": since, "until": until,
+			"appName": app,
+			"limit":   field("integer", "Maximum matches, 1–50 (default 10)."),
+		}),
+		mk("current_context", "Summarize recent stored OCR and timeline history. It can be stale. Use screenshot for live state or focus before input.", map[string]any{}),
+		mk("get_schema", "Explain how Memory Fabric organizes stored files, tags and entries. Use tools/list for MCP tool parameters.", map[string]any{}),
 	}
 }
 

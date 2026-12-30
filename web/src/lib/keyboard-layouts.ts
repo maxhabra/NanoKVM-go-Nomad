@@ -1,6 +1,6 @@
 export const keyboardLayoutGroups = {
   en: ['en-US', 'en-GB'],
-  fr: ['fr-CA', 'fr-CA-multilingual', 'fr-FR'],
+  fr: ['fr-CA', 'fr-FR', 'fr-CA-multilingual'],
   de: ['de-DE'],
   es: ['es-ES'],
   zh: ['zh-CN'],

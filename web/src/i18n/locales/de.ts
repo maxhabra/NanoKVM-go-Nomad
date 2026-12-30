@@ -277,6 +277,7 @@ const de = {
       inconsistentVideoMode: 'Wiedergabe pausiert. Ein anderer Videomodus wird abgespielt.',
       bandwidthWarning:
         'Die Netzwerkbandbreite reicht möglicherweise nicht für die aktuellen Videoeinstellungen aus. Reduzieren Sie die Bitrate oder Bildrate.',
+      reconnecting: 'Verbindung wird wiederhergestellt…',
       webrtcConnectionFailed:
         'Die WebRTC-Verbindung konnte nicht hergestellt werden. Wechseln Sie zu einem Direct-Videomodus.',
       webrtcUnavailable: {
@@ -334,6 +335,8 @@ const de = {
       layouts: 'Tastaturen',
       currentKeyboard: 'Aktuelle Tastatur',
       virtual: 'Virtuelle Tastatur anzeigen',
+      additionalCompatibility: 'Erweiterte Kompatibilität',
+      punctuationReplaced: 'Aus Kompatibilitätsgründen ersetzte Zeichen ({{total}})',
       canadianMultilingual: 'Kanadisch (mehrsprachiger Standard)',
       layoutError: 'Auf die Tastaturbelegung des Zielgeräts konnte nicht zugegriffen werden.',
       swapCommandCtrl: 'Cmd und Strg vertauschen',
@@ -949,6 +952,7 @@ const de = {
         webcamUsbDisplay: 'Deaktiviere den USB-Displaymodus, bevor du die Webcam aktivierst.',
         webcamEndpoints: 'Die Webcam benötigt zwei freie USB-IN-Endpunkte.',
         mouseJiggler: {
+          remaining: 'verbleibend',
           noMouse: 'Der Maus-Jiggler kann mit dieser Konfiguration nicht laufen. Wähle einen Mausmodus oder deaktiviere den Einzelendpunktmodus.',
           title: 'Mausaktivitäts-Simulator',
           description: 'Verhindert, dass der remote Host in den Energiesparmodus wechselt',

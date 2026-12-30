@@ -45,7 +45,7 @@ func (s *Service) Paste(c *gin.Context) {
 		rsp.ErrRsp(c, -4, "cannot read target keyboard layout")
 		return
 	}
-	strokes, err := layout.Encode(req.Content)
+	plan, err := layout.Plan(req.Content)
 	if err != nil {
 		rsp.ErrRsp(c, -5, err.Error())
 		return
@@ -61,7 +61,7 @@ func (s *Service) Paste(c *gin.Context) {
 
 	keyUp := []byte{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}
 
-	for _, stroke := range strokes {
+	for _, stroke := range plan.Strokes {
 		keyDown := stroke.Report()
 		if routerInstalled {
 			if err := s.hid.RouteKeyboardInput(InternalInputSessionPaste, keyDown); err != nil {
@@ -91,6 +91,10 @@ func (s *Service) Paste(c *gin.Context) {
 		}
 	}
 
-	rsp.OkRsp(c)
+	if plan.ReplacedCount > 0 {
+		rsp.OkRspWithData(c, gin.H{"replacedCount": plan.ReplacedCount})
+	} else {
+		rsp.OkRsp(c)
+	}
 	log.Debugf("hid paste success, total %d characters processed", utf8.RuneCountInString(req.Content))
 }

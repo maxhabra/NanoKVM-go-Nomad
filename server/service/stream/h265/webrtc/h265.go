@@ -96,7 +96,7 @@ func Connect(c *gin.Context) {
 		return
 	}
 
-	manager.AddTrack(wsConn, track)
+	manager.AddTrack(wsConn, track, c.Query("resume"))
 	defer manager.RemoveTrack(wsConn)
 
 	// handle signaling

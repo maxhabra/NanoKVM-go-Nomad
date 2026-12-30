@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import vm from 'node:vm';
-import ts from 'typescript';
+
+import { loadRelativeModule } from './test-module.mjs';
 
 const webRoot = path.resolve(import.meta.dirname, '..');
 const mobileStepsFile = path.join(webRoot, 'src/pages/desktop/onboarding/mobile/steps.ts');
@@ -12,46 +12,14 @@ const mobileTourFile = path.join(webRoot, 'src/pages/desktop/onboarding/mobile/t
 const menuFile = path.join(webRoot, 'src/pages/desktop/menu/index.tsx');
 const stylesFile = path.join(webRoot, 'src/assets/styles/index.css');
 
-// Same relative-require loader as onboarding-mobile-gates.test.mjs:
-// mobile/steps.ts imports ../steps.ts with the .ts extension intact.
-function loadTsModule(entryFile, cache = new Map()) {
-  const resolved = path.resolve(entryFile);
-  if (cache.has(resolved)) return cache.get(resolved).exports;
-  const module = { exports: {} };
-  cache.set(resolved, module);
-  const output = ts.transpileModule(fs.readFileSync(resolved, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-    fileName: resolved
-  }).outputText;
-  vm.runInNewContext(
-    output,
-    {
-      exports: module.exports,
-      module,
-      require(id) {
-        if (typeof id !== 'string' || !id.startsWith('.')) {
-          throw new Error(`unexpected module: ${id}`);
-        }
-        const target = path.resolve(
-          path.dirname(resolved),
-          id.endsWith('.ts') ? id : `${id}.ts`
-        );
-        return loadTsModule(target, cache);
-      }
-    },
-    { filename: resolved }
-  );
-  return module.exports;
-}
-
 // One shared cache: the desktop module instance held here is the exact object
 // the mobile module required, so cross-module behavior tests stay honest.
 const moduleCache = new Map();
-const { deriveMobileOnboardingSteps, MOBILE_ONBOARDING_VERSION } = loadTsModule(
+const { deriveMobileOnboardingSteps, MOBILE_ONBOARDING_VERSION } = loadRelativeModule(
   mobileStepsFile,
   moduleCache
 );
-const { deriveOnboardingSteps, ONBOARDING_VERSION } = loadTsModule(stepsFile, moduleCache);
+const { deriveOnboardingSteps, ONBOARDING_VERSION } = loadRelativeModule(stepsFile, moduleCache);
 
 const ALL_ITEMS = [
   'mouseJiggler',

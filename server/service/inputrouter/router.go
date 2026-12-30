@@ -1,6 +1,7 @@
 package inputrouter
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -10,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"NanoKVM-Server/service/hid"
 )
 
 const (
@@ -91,8 +94,10 @@ type Router struct {
 	browserCaptureRejected atomic.Uint64
 	internalSequence       atomic.Uint32
 	lastActive             atomic.Int64
+	lastInput              time.Time // protected by dispatch
 	errorMutex             sync.RWMutex
 	lastError              string
+	lastDispatchError      string
 	eventGate              EventGate
 }
 
@@ -152,72 +157,27 @@ func (router *Router) Route(data []byte) error {
 }
 
 func (router *Router) RouteVirtualKeyboardSession(session uint64, report []byte) error {
-	eventEpoch := router.routingEpoch.Load()
-	sequence := router.internalSequence.Add(1)
-	capturedAtMS := uint32(router.now().UnixMilli())
-	frame, kind, err := adaptLegacyKeyboard(report, sequence, capturedAtMS)
-	if len(frame) > 1 {
-		frame[1] = byte(SourceVirtualKeyboard)
-	}
-	return router.routeAdaptedSession(
-		SessionID(session),
-		SourceVirtualKeyboard,
-		kind,
-		report,
-		frame,
-		sequence,
-		capturedAtMS,
-		err,
-		eventEpoch,
-		"internal-adapted",
-		"virtual keyboard HID report converted to input-router v1",
-	)
+	return router.RouteCheckedKeyboard(session, report, nil)
+}
+
+// RouteCheckedKeyboard checks cancellation under the same dispatch lock as
+// RouteCheckedPointer. Callers must still release a previously sent key.
+func (router *Router) RouteCheckedKeyboard(session uint64, report []byte, check func() error) error {
+	return router.routeAdaptedSession(SessionID(session), SourceVirtualKeyboard, report, 0, 0, check)
 }
 
 func (router *Router) RouteVirtualPointerSession(session uint64, report []byte) error {
-	eventEpoch := router.routingEpoch.Load()
-	sequence := router.internalSequence.Add(1)
-	capturedAtMS := uint32(router.now().UnixMilli())
-	frame, kind, err := adaptLegacyPointer(report, sequence, capturedAtMS)
-	if len(frame) > 1 {
-		frame[1] = byte(SourceVirtualPointer)
-	}
-	return router.routeAdaptedSession(
-		SessionID(session),
-		SourceVirtualPointer,
-		kind,
-		report,
-		frame,
-		sequence,
-		capturedAtMS,
-		err,
-		eventEpoch,
-		"internal-adapted",
-		"virtual pointer HID report converted to input-router v1",
-	)
+	return router.RouteCheckedPointer(session, report, nil)
+}
+
+// RouteCheckedPointer runs check while dispatch is locked, immediately before
+// routing the report. The check must not call back into the router.
+func (router *Router) RouteCheckedPointer(session uint64, report []byte, check func() error) error {
+	return router.routeAdaptedSession(SessionID(session), SourceVirtualPointer, report, 0, 0, check)
 }
 
 func (router *Router) RouteVirtualTouchSession(session uint64, report []byte) error {
-	eventEpoch := router.routingEpoch.Load()
-	sequence := router.internalSequence.Add(1)
-	capturedAtMS := uint32(router.now().UnixMilli())
-	frame, kind, err := adaptLegacyTouchscreen(report, sequence, capturedAtMS)
-	if len(frame) > 1 {
-		frame[1] = byte(SourceVirtualTouch)
-	}
-	return router.routeAdaptedSession(
-		SessionID(session),
-		SourceVirtualTouch,
-		kind,
-		report,
-		frame,
-		sequence,
-		capturedAtMS,
-		err,
-		eventEpoch,
-		"internal-adapted",
-		"virtual touchscreen HID report converted to input-router v1",
-	)
+	return router.routeAdaptedSession(SessionID(session), SourceVirtualTouch, report, 0, 0, nil)
 }
 
 func (router *Router) ReleaseInputSession(session uint64, reason string) error {
@@ -231,10 +191,44 @@ func (router *Router) ResetInputSessions(reason string) error {
 }
 
 func (router *Router) RouteSession(session SessionID, data []byte) error {
-	return router.routeSessionAtEpoch(session, data, router.routingEpoch.Load())
+	return router.routeSessionAtEpoch(session, data, router.routingEpoch.Load(), nil)
 }
 
-func (router *Router) routeSessionAtEpoch(session SessionID, data []byte, eventEpoch uint64) error {
+// LastInput returns the last successful keyboard or pointer write from a user.
+// Unlike lastActive, it excludes rejected frames, cleanup and automatic motion.
+func (router *Router) LastInput() time.Time {
+	router.dispatch.Lock()
+	defer router.dispatch.Unlock()
+	return router.lastInput
+}
+
+// Dual layouts can expose a relative mouse alongside a pen or touchscreen.
+// A stationary contact can outlast the idle interval.
+func (router *Router) RouteIdlePointer(report []byte, idleSince time.Time) error {
+	return router.RouteCheckedPointer(hid.InternalInputSessionJiggler, report, func() error {
+		if router.lastInput.After(idleSince) {
+			return errors.New("input interrupted idle movement")
+		}
+		relative := router.sessionReport(KindRelativePointer, router.owners[KindRelativePointer])
+		absolute := router.sessionReport(KindAbsolutePointer, router.owners[KindAbsolutePointer])
+		if (len(relative) == 4 && relative[0] != 0) || (len(absolute) == 7 && absolute[1] != 0) {
+			return errors.New("mouse button held")
+		}
+		stylus := router.sessionReport(KindStylus, router.owners[KindStylus])
+		if len(stylus) == 7 && stylus[1]&1 != 0 {
+			return errors.New("stylus tip held")
+		}
+		touch := router.sessionReport(KindTouchscreen, router.owners[KindTouchscreen])
+		for offset := 1; offset < len(touch)-1; offset += 6 {
+			if touch[offset]&1 != 0 {
+				return errors.New("touch contact held")
+			}
+		}
+		return nil
+	})
+}
+
+func (router *Router) routeSessionAtEpoch(session SessionID, data []byte, eventEpoch uint64, check func() error) error {
 	routerStarted := time.Now()
 	router.received.Add(1)
 	now := router.now().UnixMilli()
@@ -242,8 +236,7 @@ func (router *Router) routeSessionAtEpoch(session SessionID, data []byte, eventE
 
 	event, err := Decode(data)
 	if err != nil {
-		router.decodeRejected.Add(1)
-		router.reject(err)
+		router.rejectDecode(err)
 		router.traces.Publish(TraceRecord{
 			Timestamp: now,
 			Stage:     "decode",
@@ -261,50 +254,43 @@ func (router *Router) routeSessionAtEpoch(session SessionID, data []byte, eventE
 	}
 	router.dispatch.Lock()
 	defer router.dispatch.Unlock()
-	if event.Kind == KindPointerRelease {
-		if gateErr, stage, meaning := inputEpochGate(eventEpoch, router.routingEpoch.Load()); gateErr != nil {
-			err = gateErr
-			record.Stage = stage
-			record.Meaning = meaning
-		} else if router.eventGate != nil {
-			err = router.eventGate(event.Kind)
-			if err != nil {
-				record.Stage = "mode-gate"
-				record.Meaning = "input kind rejected by active pointer mode"
-			}
+	if !ok && event.Kind != KindPointerRelease {
+		err = fmt.Errorf("no route registered for input event kind: %d", event.Kind)
+	} else if gateErr, stage, meaning := inputEpochGate(eventEpoch, router.routingEpoch.Load()); gateErr != nil {
+		err = gateErr
+		record.Stage = stage
+		record.Meaning = meaning
+	} else if router.eventGate != nil {
+		err = router.eventGate(event.Kind)
+		if err != nil {
+			record.Stage = "mode-gate"
+			record.Meaning = "input kind rejected by active pointer mode"
 		}
+	}
+	if event.Kind == KindPointerRelease {
 		if err == nil {
 			err = router.routePointerReleaseLocked(session, event, &record, now)
 		} else {
-			router.dispatchFailed.Add(1)
-			router.reject(err)
+			router.rejectDispatch(err, kindName(event.Kind))
 			record.Error = err.Error()
 		}
 		record.RouterDurationUS = time.Since(routerStarted).Microseconds()
 		router.traces.Publish(record)
 		return err
 	}
-	if !ok {
-		err = fmt.Errorf("no route registered for input event kind: %d", event.Kind)
-	} else {
-		if gateErr, stage, meaning := inputEpochGate(eventEpoch, router.routingEpoch.Load()); gateErr != nil {
-			err = gateErr
-			record.Stage = stage
-			record.Meaning = meaning
-		} else if router.eventGate != nil {
-			err = router.eventGate(event.Kind)
-			if err != nil {
-				record.Stage = "mode-gate"
-				record.Meaning = "input kind rejected by active pointer mode"
+	if err == nil {
+		if check != nil {
+			if err := check(); err != nil {
+				record.Stage = "cancelled"
+				record.Meaning = err.Error()
+				record.RouterDurationUS = time.Since(routerStarted).Microseconds()
+				router.traces.Publish(record)
+				return err
 			}
 		}
 		var report []byte
-		var meaning string
-		if err == nil {
-			report, meaning, err = route.Encode(event)
-			record.Report = hex.EncodeToString(report)
-			record.Meaning = meaning
-		}
+		report, record.Meaning, err = route.Encode(event)
+		record.Report = hex.EncodeToString(report)
 		if err == nil {
 			owner, hasOwner := router.owners[event.Kind]
 			if route.ClearBeforeOwnerChange != nil && hasOwner && owner != session {
@@ -323,7 +309,7 @@ func (router *Router) routeSessionAtEpoch(session SessionID, data []byte, eventE
 		if err == nil {
 			var result routeWriteResult
 			writeStarted := time.Now()
-			result, err = writeRouteReport(route, router.sessionReport(event.Kind, session), report)
+			result, err = writeRouteReport(route, session, router.sessionReport(event.Kind, session), report)
 			record.HIDWriteUS = time.Since(writeStarted).Microseconds()
 			if result.report != nil {
 				report = result.report
@@ -343,6 +329,11 @@ func (router *Router) routeSessionAtEpoch(session SessionID, data []byte, eventE
 		}
 		if err == nil {
 			route.written.Add(1)
+		}
+		// A nudge has no buttons to release. Keeping it as a session would
+		// cause an extra HID write and could restore a stale viewer report.
+		if err == nil && session != SessionID(hid.InternalInputSessionJiggler) {
+			router.lastInput = router.now()
 			states := router.states[event.Kind]
 			if states == nil {
 				states = make(map[SessionID]routeState)
@@ -359,11 +350,10 @@ func (router *Router) routeSessionAtEpoch(session SessionID, data []byte, eventE
 	}
 
 	if err != nil {
-		router.dispatchFailed.Add(1)
 		if ok {
 			route.failed.Add(1)
 		}
-		router.reject(err)
+		router.rejectDispatch(err, kindName(event.Kind))
 		if record.Stage == "" {
 			record.Stage = "error"
 		}
@@ -423,6 +413,14 @@ func (router *Router) releaseRouteLocked(kind Kind, session SessionID, stage str
 	}
 	if latest.updated == 0 || route.KeepReleasedPosition {
 		report = route.Neutralize(released.report)
+		if session == SessionID(hid.InternalInputSessionAI) && latest.updated == 0 {
+			// A completed keypress or click already sent its release. Wheel
+			// deltas need no release either. Resending the point can move
+			// the pointer back after a cancelled scroll.
+			if bytes.Equal(report, released.report) || (kind == KindAbsolutePointer && len(released.report) == 7 && released.report[1] == 0) {
+				return nil
+			}
+		}
 	} else {
 		report = route.Restore(latest.report)
 		stage = "restore"
@@ -450,9 +448,8 @@ func (router *Router) releaseRouteLocked(kind Kind, session SessionID, stage str
 		Meaning:   reason,
 	}
 	if err != nil {
-		router.dispatchFailed.Add(1)
 		route.failed.Add(1)
-		router.reject(err)
+		router.rejectDispatch(err, kindName(kind)+" release")
 		record.Error = err.Error()
 		router.traces.Publish(record)
 		return fmt.Errorf("release %s: %w", route.Name, err)
@@ -605,7 +602,7 @@ type routeWriteResult struct {
 	dropped bool
 }
 
-func writeRouteReport(route RouteDefinition, previous, report []byte) (routeWriteResult, error) {
+func writeRouteReport(route RouteDefinition, session SessionID, previous, report []byte) (routeWriteResult, error) {
 	result := routeWriteResult{report: report}
 	err := route.Write(report)
 	if err == nil {
@@ -616,6 +613,12 @@ func writeRouteReport(route RouteDefinition, previous, report []byte) (routeWrit
 	}
 
 	recovery := route.Recover(previous, report)
+	// Streaming motion may be dropped or reduced to just the button state.
+	// A one-shot command must deliver the requested report or return an error.
+	oneShot := session == SessionID(hid.InternalInputSessionAI) || session == SessionID(hid.InternalInputSessionJiggler)
+	if oneShot && !bytes.Equal(recovery, report) {
+		return result, err
+	}
 	if recovery == nil {
 		route.dropped.Add(1)
 		result.cause = err
@@ -660,8 +663,7 @@ func (router *Router) Release(reason string) error {
 		Meaning:   reason,
 	}
 	if err != nil {
-		router.dispatchFailed.Add(1)
-		router.reject(err)
+		router.rejectDispatch(err, "release")
 		record.Error = err.Error()
 	}
 	router.traces.Publish(record)
@@ -687,9 +689,36 @@ func (router *Router) sessionReport(kind Kind, session SessionID) []byte {
 	return states[session].report
 }
 
-func (router *Router) reject(err error) {
-	router.rejected.Add(1)
+// Only fixed labels and known error classes cross the MCP boundary. Device
+// errors and release reasons can contain paths, reports or session details.
+func (router *Router) rejectDispatch(err error, operation string) {
+	reason := "dispatch failed"
+	switch {
+	case errors.Is(err, ErrInputRouterQuiescing):
+		reason = "router quiescing"
+	case errors.Is(err, ErrStaleInputRoutingEpoch):
+		reason = "stale routing epoch"
+	case errors.Is(err, hid.ErrPointerModeMismatch):
+		reason = "pointer mode mismatch"
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		reason = "write timeout"
+	case errors.Is(err, os.ErrClosed):
+		reason = "endpoint closed"
+	case errors.Is(err, os.ErrNotExist):
+		reason = "endpoint unavailable"
+	}
 	router.errorMutex.Lock()
+	router.dispatchFailed.Add(1)
+	router.rejected.Add(1)
+	router.lastDispatchError = operation + ": " + reason
+	router.lastError = err.Error()
+	router.errorMutex.Unlock()
+}
+
+func (router *Router) rejectDecode(err error) {
+	router.errorMutex.Lock()
+	router.decodeRejected.Add(1)
+	router.rejected.Add(1)
 	router.lastError = err.Error()
 	router.errorMutex.Unlock()
 }
@@ -729,7 +758,12 @@ func recoverAbsolutePointer(previous, failed []byte) []byte {
 	if len(previous) == 7 && previous[0] == failed[0] && previous[1] == failed[1] {
 		return nil
 	}
-	return cloneReport(failed)
+	retry := cloneReport(failed)
+	if retry[0] == absoluteReportIDMouse {
+		// A wheel delta could be applied twice if a timed-out write arrived.
+		retry[6] = 0
+	}
+	return retry
 }
 
 func recoverTouchscreen(previous, failed []byte) []byte {

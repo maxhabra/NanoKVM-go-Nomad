@@ -267,6 +267,7 @@ const th = {
       inconsistentVideoMode: 'การเล่นหยุดชั่วคราว กำลังเล่นโหมดวิดีโออื่น',
       bandwidthWarning:
         'แบนด์วิดท์เครือข่ายอาจไม่เพียงพอสำหรับการตั้งค่าวิดีโอปัจจุบัน ลองลดบิตเรตหรืออัตราเฟรม',
+      reconnecting: 'กำลังเชื่อมต่อใหม่…',
       webrtcConnectionFailed:
         'ไม่สามารถสร้างการเชื่อมต่อ WebRTC ได้ โปรดเปลี่ยนเป็นโหมดวิดีโอ Direct',
       webrtcUnavailable: {
@@ -322,6 +323,8 @@ const th = {
       layouts: 'แป้นพิมพ์',
       currentKeyboard: 'แป้นพิมพ์ปัจจุบัน',
       virtual: 'แสดงแป้นพิมพ์เสมือน',
+      additionalCompatibility: 'เพิ่มความเข้ากันได้',
+      punctuationReplaced: 'แทนที่อักขระ {{total}} ตัวเพื่อความเข้ากันได้',
       canadianMultilingual: 'มาตรฐานแคนาดาหลายภาษา',
       layoutError: 'ไม่สามารถเข้าถึงผังแป้นพิมพ์ของอุปกรณ์ปลายทางได้',
       swapCommandCtrl: 'สลับ Cmd และ Ctrl',
@@ -915,6 +918,7 @@ const th = {
         webcamUsbDisplay: 'ปิดโหมดจอแสดงผล USB ก่อนเปิดใช้งานเว็บแคม',
         webcamEndpoints: 'เว็บแคมต้องใช้เอนด์พอยต์ USB IN ที่ว่างสองจุด',
         mouseJiggler: {
+          remaining: 'ที่เหลือ',
           noMouse: 'ตัวขยับเมาส์ใช้กับการตั้งค่านี้ไม่ได้ เลือกโหมดเมาส์หรือปิดโหมดเอนด์พอยต์เดียว',
           title: 'เมาส์กระตุก',
           description: 'ป้องกันไม่ให้โฮสต์ระยะไกลเข้าสู่โหมดสลีป',

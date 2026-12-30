@@ -99,7 +99,7 @@ export async function hasAudioInputDevice(): Promise<boolean> {
   }
 }
 
-export async function requestControlMicrophone() {
+export async function requestControlMicrophone(deviceId?: string) {
   if (typeof window !== 'undefined' && window.isSecureContext === false) {
     throw new MicrophoneError('microphone.securityBlocked');
   }
@@ -113,7 +113,7 @@ export async function requestControlMicrophone() {
   }
 
   const stream = await navigator.mediaDevices.getUserMedia({
-    audio: controlMicrophoneConstraints
+    audio: deviceId ? { ...controlMicrophoneConstraints, deviceId: { exact: deviceId } } : controlMicrophoneConstraints
   });
   const track = getUsableAudioTrack(stream);
 

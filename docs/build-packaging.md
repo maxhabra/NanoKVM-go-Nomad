@@ -22,7 +22,7 @@ details called by `build.py`.
 
 | Component | Requirements |
 | --- | --- |
-| `server` | Go 1.26.5 or later, Python 3, `patchelf`, configured ARMv7 toolchain |
+| `server` | Go 1.26.5 or later, Python 3, `patchelf`, `dpkg-deb`, `sha256sum`, `curl`, configured ARMv7 toolchain |
 | `web` | Node.js, pnpm |
 | `libkvm`, `kvm_vin`, `kvm_ui`, `nano_ocr` | Python 3, CMake, Conan, configured ARMv7 toolchain |
 | `webcam` | Python 3 and the configured ARMv7 C toolchain |
@@ -84,6 +84,14 @@ python3 build.py build
 
 `build` runs `clean`, then builds all component artifacts in dependency order.
 
+The ARMv7 server build verifies and caches Debian's
+`libjpeg62-turbo-dev_2.1.5-2_armhf.deb` and links the static JPEG library.
+To build offline, set `NOMAD_JPEG_DEB` to the absolute path of that file.
+See [Regression tests](#regression-tests) for the native and portable decoder checks.
+
+The JPEG code is based in part on the work of the Independent JPEG Group.
+See [libjpeg-turbo notices](https://github.com/libjpeg-turbo/libjpeg-turbo/blob/2.1.5/LICENSE.md).
+
 `nano_ocr` downloads OpenCV 4.6.0 from the official OpenCV GitHub repository,
 verifies the archive's SHA-256, and builds static `core`, `imgproc` and
 `imgcodecs` libraries with the same ARMv7 toolchain as OCR. The first build
@@ -113,6 +121,44 @@ build/nomad-uvc-feeder
 build/memfab
 build/nanokvm-update-verify
 build/update-keys.json
+```
+
+## Regression tests
+
+Run from the repository root on Linux with the web dependencies installed,
+Go 1.26.5, a C++ compiler, libjpeg-turbo development headers, Python 3 and
+OpenSSL. The bridge and viewer tests use loopback. Keep the simulated libkvm
+in a temporary directory so a device build cannot pick it up.
+
+```bash
+pnpm --dir web test
+bash debhelper/packages/kvmcomm/tests/hid_touchscreen_test.sh
+(cd support/tools/mcp && python3 -B -m unittest -v test_bridge)
+(cd memfab && go test -race -tags sqlite_fts5 ./...)
+(
+  set -e
+  cd server
+  stub=$(mktemp -d)
+  trap 'rm -f "$stub/libkvm.so" && rmdir "$stub"' EXIT
+  c++ -shared -fPIC -DKVMIMPL_ALLOW_INIT -Iinclude dl_lib/kvmimpl.cpp -o "$stub/libkvm.so"
+  export CGO_LDFLAGS="-L$stub" LD_LIBRARY_PATH="$stub"
+  go vet ./...
+  go test -race ./...
+  go test -race -tags nomad_jpeg ./service/ai
+)
+```
+
+The default server suite exercises the portable decoder. The tagged run also
+checks native JPEG truncation recovery and 4K pixel counts. For longer runs,
+see [decoder benchmarks and fault injection](mcp-screen-wait-optimized.md).
+
+To exercise real WebRTC recovery with synthetic video, set `CHROMIUM` to a
+Chrome or Chromium executable that can send the requested codec. Each run
+uses a disposable profile and checks video, input and combined outages.
+
+```bash
+(cd web && node scripts/viewer-recovery-browser.mjs h264)
+(cd web && node scripts/viewer-recovery-browser.mjs h265)
 ```
 
 ## Packaging Commands

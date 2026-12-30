@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"math"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -11,29 +12,40 @@ import (
 	"time"
 
 	"NanoKVM-Server/service/hid"
+	"NanoKVM-Server/service/inputrouter"
+
 	log "github.com/sirupsen/logrus"
 )
 
-const idleInterval = 30 * time.Second
+const maxRuntimeSeconds = math.MaxInt32 * 3600 // Preserve the full legacy range of whole hours.
+const idleInterval = 60 * time.Second
+const nudgeDuration = 100 * time.Millisecond
+const nudgeSlack = 25 * time.Millisecond // Go+ timer callbacks can wake about 10 ms late.
 const configFile = "/etc/kvm/mouse-jiggler"
 
 var GetJiggler = sync.OnceValue(func() *Jiggler {
-	return load(configFile, planMovement, func() time.Duration {
+	return load(configFile, inputrouter.GetRouter(), func() time.Duration {
 		return time.Duration(rand.IntN(31)) * time.Second
 	})
 })
 
 type settings struct {
-	Mode      string `json:"mode"`
-	MaxHours  int32  `json:"maxHours"`
-	StartedAt int64  `json:"startedAt"` // Unix milliseconds; zero when off.
+	Mode       string `json:"mode"`
+	MaxSeconds int64  `json:"maxSeconds"`
+	StartedAt  int64  `json:"startedAt"` // Unix milliseconds; zero when off.
+}
+
+func (s settings) valid() bool {
+	return (s.Mode == "relative" || s.Mode == "absolute") &&
+		s.MaxSeconds >= 0 && s.MaxSeconds <= maxRuntimeSeconds &&
+		s.StartedAt >= 0 && s.StartedAt <= math.MaxInt64-s.MaxSeconds*1000
 }
 
 func (s settings) deadline() time.Time {
-	if s.StartedAt == 0 || s.MaxHours == 0 {
+	if s.StartedAt == 0 || s.MaxSeconds == 0 {
 		return time.Time{}
 	}
-	return time.UnixMilli(s.StartedAt + int64(s.MaxHours)*3600000)
+	return time.UnixMilli(s.StartedAt + s.MaxSeconds*1000)
 }
 
 var ErrNoMouseEndpoint = errors.New("Mouse Jiggler requires a USB mouse endpoint. Select a mouse layout or turn off single-endpoint mode.")
@@ -43,29 +55,30 @@ type Status struct {
 	Enabled              bool   `json:"enabled"`
 	Mode                 string `json:"mode"`
 	MaxHours             int32  `json:"maxHours"`
+	MaxSeconds           int64  `json:"maxSeconds"`
 	RemainingMs          int64  `json:"remainingMs"`
 	ElapsedMs            int64  `json:"elapsedMs"`
+	PausedMs             *int64 `json:"pausedMs,omitempty"` // Only returned to the caller that stopped a run.
 }
 
 type Jiggler struct {
-	mu             sync.Mutex
-	path           string
-	config         settings
-	timer          *time.Timer
-	idleSince      time.Time
-	moveAt         time.Time
-	move           func(string, bool) *movement
-	motion         *movement
-	disconnectedAt time.Time
-	send           func([]byte) error
-	release        func()
-	jitter         func() time.Duration
+	mu           sync.Mutex
+	path         string
+	config       settings
+	timer        *time.Timer
+	idleSince    time.Time
+	moveAt       time.Time
+	returnReport []byte
+	router       *inputrouter.Router
+	jitter       func() time.Duration
 }
 
-func load(path string, move func(string, bool) *movement, jitter func() time.Duration) *Jiggler {
-	j := &Jiggler{path: path, config: settings{Mode: "relative", MaxHours: 8}, move: move, jitter: jitter, disconnectedAt: time.Now(),
-		send:    func(report []byte) error { return hid.RoutePointerInput(hid.InternalInputSessionJiggler, report) },
-		release: func() { _ = hid.ReleaseInputSession(hid.InternalInputSessionJiggler, "mouse jiggler movement") },
+func load(path string, router *inputrouter.Router, jitter func() time.Duration) *Jiggler {
+	j := &Jiggler{
+		path:   path,
+		config: settings{Mode: "relative", MaxSeconds: 8 * 3600},
+		router: router,
+		jitter: jitter,
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -87,7 +100,19 @@ func load(path string, move func(string, bool) *movement, jitter func() time.Dur
 			return j
 		}
 	default:
-		if json.Unmarshal(data, &cfg) != nil || (cfg.Mode != "relative" && cfg.Mode != "absolute") || cfg.MaxHours < 0 || cfg.StartedAt < 0 {
+		// Read whole-hour configurations without restarting an existing countdown.
+		saved := struct {
+			*settings
+			MaxHours *int32 `json:"maxHours"`
+		}{settings: &cfg}
+		if err := json.Unmarshal(data, &saved); err != nil {
+			log.Warnf("read mouse jiggler settings: %v", err)
+			return j
+		}
+		if saved.MaxHours != nil {
+			cfg.MaxSeconds = int64(*saved.MaxHours) * 3600
+		}
+		if !cfg.valid() {
 			log.Warn("invalid mouse jiggler settings")
 			return j
 		}
@@ -124,7 +149,7 @@ func (j *Jiggler) save(cfg settings) error {
 func (j *Jiggler) expireLocked(now time.Time) {
 	if end := j.config.deadline(); !end.IsZero() && !now.Before(end) {
 		j.config.StartedAt = 0
-		j.stopMovementLocked()
+		j.resetIdleLocked(now)
 		if err := j.save(j.config); err != nil {
 			log.Warnf("expire mouse jiggler: %v", err)
 		}
@@ -140,7 +165,15 @@ func (j *Jiggler) statusLocked() Status {
 	if end := j.config.deadline(); !end.IsZero() {
 		remaining = max(0, end.UnixMilli()-now)
 	}
-	return Status{BlockedByPointerMode: mouseReportMode(j.config.Mode, hid.GetPointerModeStatus().Mode) == "", Enabled: j.config.StartedAt != 0, Mode: j.config.Mode, MaxHours: j.config.MaxHours, RemainingMs: remaining, ElapsedMs: elapsed}
+	return Status{
+		BlockedByPointerMode: mouseReportMode(j.config.Mode, hid.GetPointerModeStatus().Mode) == "",
+		Enabled:              j.config.StartedAt != 0,
+		Mode:                 j.config.Mode,
+		MaxHours:             int32((j.config.MaxSeconds + 3599) / 3600), // Legacy clients reserve zero for unlimited.
+		MaxSeconds:           j.config.MaxSeconds,
+		RemainingMs:          remaining,
+		ElapsedMs:            elapsed,
+	}
 }
 
 func (j *Jiggler) Status() Status {
@@ -150,14 +183,35 @@ func (j *Jiggler) Status() Status {
 	return j.statusLocked()
 }
 
-func (j *Jiggler) Configure(enabled *bool, mode string, hours *int32) (Status, error) {
+// Start applies a tab's duration only when idle. A second viewer (including
+// Activate on Connect) must never replace the deadline of an existing run.
+func (j *Jiggler) Start(ms int64) (Status, error) {
+	if ms < 0 || ms > maxRuntimeSeconds*1000 {
+		return Status{}, errors.New("invalid mouse jiggler duration")
+	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	now := time.Now()
 	j.expireLocked(now)
 	cfg := j.config
-	if hours != nil && *hours != cfg.MaxHours {
-		cfg.MaxHours = *hours
+	if cfg.StartedAt != 0 {
+		return j.statusLocked(), nil
+	}
+	// Keep the existing whole-second settings format. Offset the start by
+	// the fractional second so repeated pauses cannot add extra time.
+	cfg.MaxSeconds = (ms + 999) / 1000
+	cfg.StartedAt = now.UnixMilli() - (cfg.MaxSeconds*1000 - ms)
+	return j.applyLocked(cfg, now, true)
+}
+
+func (j *Jiggler) Configure(enabled *bool, mode string, seconds *int64) (Status, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	now := time.Now()
+	j.expireLocked(now)
+	cfg := j.config
+	if seconds != nil && *seconds != cfg.MaxSeconds {
+		cfg.MaxSeconds = *seconds
 		if cfg.StartedAt != 0 {
 			cfg.StartedAt = now.UnixMilli()
 		}
@@ -165,29 +219,44 @@ func (j *Jiggler) Configure(enabled *bool, mode string, hours *int32) (Status, e
 	if mode != "" {
 		cfg.Mode = mode
 	}
-	if cfg.MaxHours < 0 || (cfg.Mode != "absolute" && cfg.Mode != "relative") {
+	if !cfg.valid() {
 		return Status{}, errors.New("invalid mouse jiggler settings")
 	}
+	var pausedMs *int64
 	if enabled != nil {
-		if *enabled && mouseReportMode(cfg.Mode, hid.GetPointerModeStatus().Mode) == "" {
-			return Status{}, ErrNoMouseEndpoint
-		}
 		if !*enabled {
+			if j.config.StartedAt != 0 {
+				var left int64 // Zero means unlimited.
+				if end := j.config.deadline(); !end.IsZero() {
+					left = end.UnixMilli() - now.UnixMilli()
+				}
+				pausedMs = &left
+			}
 			cfg.StartedAt = 0
 		} else if cfg.StartedAt == 0 {
 			cfg.StartedAt = now.UnixMilli()
 		}
+	}
+	state, err := j.applyLocked(cfg, now, enabled != nil && *enabled)
+	if err == nil {
+		state.PausedMs = pausedMs
+	}
+	return state, err
+}
+
+func (j *Jiggler) applyLocked(cfg settings, now time.Time, enabling bool) (Status, error) {
+	if enabling && mouseReportMode(cfg.Mode, hid.GetPointerModeStatus().Mode) == "" {
+		return Status{}, ErrNoMouseEndpoint
 	}
 	if cfg != j.config {
 		if err := j.save(cfg); err != nil {
 			return Status{}, err
 		}
 		if (j.config.StartedAt == 0) != (cfg.StartedAt == 0) {
-			j.idleSince = now
+			j.resetIdleLocked(now)
+		} else if cfg.Mode != j.config.Mode && j.returnReport != nil {
+			j.returnReport = nil
 			j.moveAt = time.Time{}
-		}
-		if cfg.StartedAt == 0 || cfg.Mode != j.config.Mode {
-			j.stopMovementLocked()
 		}
 		j.config = cfg
 		j.scheduleLocked()
@@ -195,71 +264,55 @@ func (j *Jiggler) Configure(enabled *bool, mode string, hours *int32) (Status, e
 	return j.statusLocked(), nil
 }
 
-// Accepted remote input, including input during the random wait, starts a new idle period.
-func (j *Jiggler) Update() {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	if j.config.StartedAt != 0 {
-		j.stopMovementLocked()
-		j.idleSince = time.Now()
-		j.moveAt = time.Time{}
-	}
+func (j *Jiggler) resetIdleLocked(since time.Time) {
+	j.idleSince = since
+	j.moveAt = time.Time{}
+	j.returnReport = nil
 }
 
-// SetConnected receives transitions of the desktop control WebSocket registry.
-func (j *Jiggler) SetConnected(connected bool) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	if connected {
-		j.disconnectedAt = time.Time{}
-		j.stopMovementLocked()
-	} else if j.disconnectedAt.IsZero() {
-		j.disconnectedAt = time.Now()
-	}
-}
-
-func (j *Jiggler) stopMovementLocked() {
-	if j.motion != nil {
-		j.release()
-		j.motion = nil
-	}
-}
-
+// Input can only postpone the next nudge. Check it on wakeup so a stream
+// of keyboard or pointer reports never needs to reschedule the timer.
 func (j *Jiggler) advanceLocked(now time.Time) {
-	if j.motion == nil {
-		idleAt := j.idleSince.Add(idleInterval)
-		if now.Before(idleAt) {
-			return
+	if last := j.router.LastInput(); last.After(j.idleSince) {
+		j.resetIdleLocked(last)
+	}
+	if j.returnReport != nil {
+		if err := j.router.RouteIdlePointer(j.returnReport, j.idleSince); err != nil {
+			log.Debugf("mouse jiggler return: %v", err)
 		}
-		if j.moveAt.IsZero() {
-			j.moveAt = idleAt.Add(j.jitter())
-		}
-		if now.Before(j.moveAt) {
-			return
-		}
-
-		curved := !j.disconnectedAt.IsZero() && now.Sub(j.disconnectedAt) > 5*time.Minute
-		j.motion = j.move(j.config.Mode, curved)
-		j.idleSince = now
+		j.returnReport = nil
 		j.moveAt = time.Time{}
-		if j.motion == nil {
-			return
-		}
-		j.motion.start = now
-	}
-	m := j.motion
-	if now.Before(m.nextFrame()) {
 		return
 	}
-	if err := j.send(m.reports[m.index]); err != nil {
-		log.Debugf("mouse jiggler report: %v", err)
-		j.stopMovementLocked()
+
+	idleAt := j.idleSince.Add(idleInterval)
+	if now.Before(idleAt) {
 		return
 	}
-	m.index++
-	if m.index == len(m.reports) {
-		j.stopMovementLocked()
+	if j.moveAt.IsZero() {
+		j.moveAt = idleAt.Add(j.jitter())
 	}
+	if now.Before(j.moveAt) {
+		return
+	}
+
+	since := j.idleSince
+	j.resetIdleLocked(now)
+	// Leave room for a late return callback. Expiry always wins.
+	returnAt := time.Now().Add(nudgeDuration)
+	if end := j.config.deadline(); !end.IsZero() && end.Sub(returnAt) < nudgeSlack {
+		return
+	}
+	out, back := nudgeReports(j.config.Mode, hid.GetPointerModeStatus().Mode)
+	if out == nil {
+		return
+	}
+	if err := j.router.RouteIdlePointer(out, since); err != nil {
+		log.Debugf("mouse jiggler nudge: %v", err)
+		return
+	}
+	j.returnReport = back
+	j.moveAt = returnAt
 }
 
 func (j *Jiggler) scheduleLocked() {
@@ -275,9 +328,6 @@ func (j *Jiggler) scheduleLocked() {
 	if next.IsZero() {
 		next = j.idleSince.Add(idleInterval)
 	}
-	if j.motion != nil {
-		next = j.motion.nextFrame()
-	}
 	if end := j.config.deadline(); !end.IsZero() && end.Before(next) {
 		next = end
 	}
@@ -286,11 +336,12 @@ func (j *Jiggler) scheduleLocked() {
 		j.mu.Lock()
 		defer j.mu.Unlock()
 		if j.timer != timer {
-			return
-		} // A stop or reconfiguration superseded this callback.
-		j.expireLocked(time.Now())
+			return // Stopped or reconfigured since this callback was queued.
+		}
+		now := time.Now()
+		j.expireLocked(now)
 		if j.config.StartedAt != 0 {
-			j.advanceLocked(time.Now())
+			j.advanceLocked(now)
 		}
 		j.scheduleLocked()
 	})

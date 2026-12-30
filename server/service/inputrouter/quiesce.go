@@ -105,8 +105,7 @@ func (router *Router) releaseAndClearInputSessionsLocked(stage, reason string) e
 		Meaning:   reason,
 	}
 	if err != nil {
-		router.dispatchFailed.Add(1)
-		router.reject(err)
+		router.rejectDispatch(err, "quiesce release")
 		record.Error = err.Error()
 	}
 	router.traces.Publish(record)

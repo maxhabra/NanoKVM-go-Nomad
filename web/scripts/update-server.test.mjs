@@ -12,6 +12,7 @@ function harness(api) {
   const busy = [];
   let checks = 0;
   let pending = false;
+  const sources = [];
   const component = loadComponent(file, 'UpdateServer', {
     antd: { Button: 'Button', Input: 'Input', Switch: 'Switch' },
     '@/api/application.ts': api
@@ -19,6 +20,7 @@ function harness(api) {
   const props = {
     disabled: false,
     onBusyChange: (value) => busy.push(value),
+    onServerChange: (server) => sources.push(server),
     onPendingChange: (value) => {
       pending = value;
     },
@@ -28,6 +30,7 @@ function harness(api) {
   };
   return {
     busy,
+    sources,
     props,
     get checks() {
       return checks;
@@ -86,6 +89,7 @@ test('saving and restoring the server refresh versions only after persistence su
   assert.equal(app.render().toggle.checked, false);
   assert.equal(app.pending, false);
   assert.equal(app.checks, 2);
+  assert.deepEqual(app.sources, ['', 'http://192.168.1.20:8080/releases', '']);
   assert.deepEqual(app.busy, [true, false, true, false, true, false]);
 });
 

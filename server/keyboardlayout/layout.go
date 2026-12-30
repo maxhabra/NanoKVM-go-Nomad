@@ -38,14 +38,22 @@ type profile struct {
 }
 
 type Layout struct {
-	ID   string
-	keys map[rune][]Stroke
+	ID                    string
+	CompatiblePunctuation bool
+	keys                  map[rune][]Stroke
 }
 
 var layouts = make(map[string]Layout)
 var usLabels = make(map[Stroke]string)
 
 func init() {
+	// Merge native layers once to keep generated CLDR data reproducible.
+	for id, layer := range nativeLayers {
+		base := profiles[id]
+		base.direct = append(base.direct, layer.direct...)
+		base.accents = append(base.accents, layer.accents...)
+		profiles[id] = base
+	}
 	for id, profile := range profiles {
 		keys := map[rune][]Stroke{'\n': {{0, 40}}, '\t': {{0, 43}}}
 		for _, run := range profile.direct {
@@ -78,41 +86,154 @@ func Lookup(id string) (Layout, bool) {
 	return layout, ok
 }
 
+// Keep the plain layout ID readable by older builds and layout-only clients.
+func PunctuationPath(layoutPath string) string {
+	return layoutPath + ".compatible-punctuation"
+}
+
 func Load(path string) (Layout, error) {
+	id := Default
 	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return layouts[Default], nil
-	}
-	if err != nil {
+	if err == nil {
+		id = strings.TrimSpace(string(data))
+	} else if !os.IsNotExist(err) {
 		return Layout{}, err
 	}
-	layout, ok := Lookup(strings.TrimSpace(string(data)))
+	layout, ok := Lookup(id)
 	if !ok {
 		return Layout{}, fmt.Errorf("unknown saved keyboard layout")
+	}
+	// New and upgraded devices use the fallback unless explicitly disabled.
+	layout.CompatiblePunctuation = true
+	data, err = os.ReadFile(PunctuationPath(path))
+	if err == nil {
+		layout.CompatiblePunctuation = strings.TrimSpace(string(data)) == "true"
+	} else if !os.IsNotExist(err) {
+		return Layout{}, err
 	}
 	return layout, nil
 }
 
-// Encode validates the entire string before the caller sends any keyboard reports.
+// Only use these substitutions when the active layout lacks the original.
+var compatiblePunctuation = map[rune]string{
+	'‘': "'", '’': "'", '‚': "'",
+	'“': "\"", '”': "\"", '„': "\"",
+	'–': "-", '—': "-", '…': "...",
+	'\u00a0': " ", '\u202f': " ",
+}
+
+type TextPlan struct {
+	Strokes []Stroke
+	// StrokeEnds[i] is the number of completed strokes needed for the
+	// first i+1 input runes. Both halves of CRLF finish on the same Enter.
+	StrokeEnds    []int
+	ReplacedCount int // Number of input characters replaced, even when one expands to three.
+}
+
 func (l Layout) Encode(text string) ([]Stroke, error) {
-	var strokes []Stroke
-	for _, char := range strings.ReplaceAll(text, "\r\n", "\n") {
-		if l.ID == microsoftPinyin && char != '\n' && char != '\t' {
-			// Encode punctuation and Latin letters too: literal US key presses can
-			// start a composition or turn into full-width punctuation in Chinese mode.
-			if char > 0xffff || !unicode.IsPrint(char) {
-				return nil, fmt.Errorf("Microsoft Pinyin V-mode cannot type %U with this profile", char)
-			}
-			for _, key := range fmt.Sprintf("vuc%04x ", char) {
-				strokes = append(strokes, l.keys[key][0])
-			}
+	plan, err := l.Plan(text)
+	return plan.Strokes, err
+}
+
+type Substitution struct {
+	From  string `json:"from"`
+	To    string `json:"to"`
+	Count int    `json:"count"`
+}
+
+type Diagnostics struct {
+	Substitutions []Substitution `json:"substitutions"`
+	Unsupported   []string       `json:"unsupported"`
+}
+
+// Preview uses the same full-message scan as Plan, without exposing any strokes.
+func (l Layout) Preview(text string) Diagnostics {
+	_, diagnostics := l.plan(text, true)
+	return diagnostics
+}
+
+// Plan validates the entire string before the caller sends any keyboard reports.
+func (l Layout) Plan(text string) (TextPlan, error) {
+	plan, d := l.plan(text, false)
+	if len(d.Unsupported) == 0 {
+		return plan, nil
+	}
+	codes := strings.Join(d.Unsupported, ", ")
+	if l.ID == microsoftPinyin {
+		return TextPlan{}, fmt.Errorf("Microsoft Pinyin V-mode cannot type %s with this profile", codes)
+	}
+	return TextPlan{}, fmt.Errorf("keyboard layout %s cannot type %s", l.ID, codes)
+}
+
+func (l Layout) plan(text string, preview bool) (TextPlan, Diagnostics) {
+	var plan TextPlan
+	d := Diagnostics{Substitutions: []Substitution{}, Unsupported: []string{}}
+	seen := make(map[rune]bool)
+	for i, char := range text {
+		if char == '\r' && i+1 < len(text) && text[i+1] == '\n' {
 			continue
 		}
-		keys := l.keys[char]
-		if len(keys) == 0 {
-			return nil, fmt.Errorf("keyboard layout %s cannot type %U", l.ID, char)
+		if !l.appendNative(&plan, char) {
+			if !l.CompatiblePunctuation || !l.appendReplacement(&plan, char) {
+				if !seen[char] {
+					seen[char] = true
+					d.Unsupported = append(d.Unsupported, fmt.Sprintf("%U", char))
+				}
+				continue
+			}
+			plan.ReplacedCount++
+			if preview {
+				d.addSubstitution(char)
+			}
 		}
-		strokes = append(strokes, keys...)
+		if char == '\n' && i > 0 && text[i-1] == '\r' {
+			plan.StrokeEnds = append(plan.StrokeEnds, len(plan.Strokes))
+		}
+		plan.StrokeEnds = append(plan.StrokeEnds, len(plan.Strokes))
 	}
-	return strokes, nil
+	if len(d.Unsupported) != 0 {
+		return TextPlan{}, d
+	}
+	return plan, d
+}
+
+// Only the small, fixed punctuation table can contribute entries.
+func (d *Diagnostics) addSubstitution(char rune) {
+	for i := range d.Substitutions {
+		if d.Substitutions[i].From == string(char) {
+			d.Substitutions[i].Count++
+			return
+		}
+	}
+	d.Substitutions = append(d.Substitutions, Substitution{From: string(char), To: compatiblePunctuation[char], Count: 1})
+}
+
+func (l Layout) appendReplacement(plan *TextPlan, char rune) bool {
+	replacement, ok := compatiblePunctuation[char]
+	if !ok {
+		return false
+	}
+	for _, substitute := range replacement {
+		if !l.appendNative(plan, substitute) {
+			return false
+		}
+	}
+	return true
+}
+
+func (l Layout) appendNative(plan *TextPlan, char rune) bool {
+	if l.ID == microsoftPinyin && char != '\n' && char != '\t' {
+		// Literal US key presses can start an IME composition or turn into
+		// full-width punctuation. Use V-mode for replacements as well.
+		if char > 0xffff || !unicode.IsPrint(char) {
+			return false
+		}
+		for _, key := range fmt.Sprintf("vuc%04x ", char) {
+			plan.Strokes = append(plan.Strokes, l.keys[key][0])
+		}
+		return true
+	}
+	keys := l.keys[char]
+	plan.Strokes = append(plan.Strokes, keys...)
+	return len(keys) != 0
 }

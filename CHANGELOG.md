@@ -2,6 +2,12 @@
 
 Notable changes to NanoKVM-Go, with the newest version first.
 
+## NanoKVM-Go Nomad 0.2.7, build 3 (unreleased)
+
+- **MCP mouse clicks.** Clicks at a point require absolute mode and both coordinates. Current-pointer clicks work with a single absolute mouse after MCP positions it. A right-click at a point now presses only the right button.
+- **MCP scrolling.** `scroll_mouse` now uses the wheel on a single absolute mouse. It checks the last MCP position before every wheel report and stops if the pointer has moved.
+- **Mouse Jiggler.** The idle interval increases from 30–60 to 60–90 seconds. Short nudges replace long curves when viewers disconnect. Only successful keyboard and mouse input from the viewer or MCP restarts the wait. Screenshots leave it unchanged.
+
 ## NanoKVM-Go Nomad 0.2.7, build 2 (unreleased)
 
 - **Webcam.** The host sees a 1280 × 720 MJPEG camera. Calibration starts at 8 Mbps and 25 fps. During a call, bitrate and frame rate rise and fall together within 2–10 Mbps and 15–30 fps. The dashboard reports an error if the camera delivers no frames during startup. [Setup and calibration](docs/remote-webcam.md)

@@ -13,6 +13,7 @@ import { useAtom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 
 import * as virtualDeviceApi from '@/api/virtual-device.ts';
+import { CaptureResume } from '@/lib/capture-resume.ts';
 import { feedback } from '@/lib/feedback.tsx';
 import {
   getMicrophoneErrorTranslationKey,
@@ -21,6 +22,7 @@ import {
   requestControlMicrophone,
   stopMediaStream
 } from '@/lib/microphone.ts';
+import { client } from '@/lib/websocket.ts';
 import { microphoneStatusAtom, type MicrophoneStatus } from '@/jotai/audio.ts';
 import { videoModeAtom } from '@/jotai/screen.ts';
 
@@ -37,6 +39,8 @@ type MicrophoneContextValue = {
   isChecking: boolean;
   requestEnable: (beforeDialog?: () => void) => Promise<void>;
   disable: () => Promise<void>;
+  interrupt: () => void;
+  resume: () => void;
   registerAudioTransport: (connection: RTCPeerConnection, sender: RTCRtpSender) => () => void;
 };
 
@@ -56,6 +60,7 @@ export const MicrophoneProvider = ({ children }: MicrophoneProviderProps) => {
   const [dialog, setDialog] = useState<'mount' | 'missing' | null>(null);
   const [isChecking, setIsChecking] = useState(false);
   const checking = useRef(false);
+  const recovery = useRef(new CaptureResume());
   const mountedRef = useRef(true);
   const statusRef = useRef<MicrophoneStatus>(status);
   const generationRef = useRef(0);
@@ -111,21 +116,26 @@ export const MicrophoneProvider = ({ children }: MicrophoneProviderProps) => {
     stopMediaStream(stream);
   }, []);
 
-  const disable = useCallback(async () => {
-    generationRef.current += 1;
-    checking.current = false;
-    setIsChecking(false);
-    setDialog(null);
-    updateStatus('disabled');
+  const disable = useCallback(
+    async (interrupted = false) => {
+      if (!interrupted) recovery.current.cancel();
+      else if (statusRef.current === 'enabled') recovery.current.remember(trackRef.current);
+      generationRef.current += 1;
+      checking.current = false;
+      setIsChecking(false);
+      setDialog(null);
+      updateStatus('disabled');
 
-    const stream = streamRef.current;
-    const track = trackRef.current;
+      const stream = streamRef.current;
+      const track = trackRef.current;
 
-    streamRef.current = null;
-    trackRef.current = null;
+      streamRef.current = null;
+      trackRef.current = null;
 
-    clearCapture(stream, track);
-  }, [clearCapture, updateStatus]);
+      clearCapture(stream, track);
+    },
+    [clearCapture, updateStatus]
+  );
 
   const ensureVirtualMicrophoneMounted = useCallback(async (isCurrent: () => boolean) => {
     const current = await virtualDeviceApi.getVirtualDevice();
@@ -162,7 +172,7 @@ export const MicrophoneProvider = ({ children }: MicrophoneProviderProps) => {
   }, []);
 
   const enable = useCallback(
-    async () => {
+    async (deviceId?: string) => {
       if (statusRef.current === 'enabled') return true;
       if (statusRef.current === 'enabling') return false;
 
@@ -186,7 +196,7 @@ export const MicrophoneProvider = ({ children }: MicrophoneProviderProps) => {
       let track: MediaStreamTrack | null = null;
 
       try {
-        const capture = await requestControlMicrophone();
+        const capture = await requestControlMicrophone(deviceId);
         stream = capture.stream;
         track = capture.track;
 
@@ -206,7 +216,8 @@ export const MicrophoneProvider = ({ children }: MicrophoneProviderProps) => {
           notifyDisconnected();
         };
 
-        const mounted = await ensureVirtualMicrophoneMounted(isCurrent);
+        // Automatic recovery must never reconfigure the appliance's USB devices.
+        const mounted = !!deviceId || (await ensureVirtualMicrophoneMounted(isCurrent));
         if (!mounted || !isCurrent()) {
           clearCapture(stream, track);
           if (generationRef.current === generation) {
@@ -253,6 +264,28 @@ export const MicrophoneProvider = ({ children }: MicrophoneProviderProps) => {
     ]
   );
 
+  const interrupt = useCallback(() => {
+    void disable(true);
+  }, [disable]);
+  const resume = useCallback(async () => {
+    const generation = generationRef.current;
+    const transport = transportRef.current;
+    if (!client.isConnected || transport?.connection.connectionState !== 'connected') return;
+    const deviceId = await recovery.current.take('microphone');
+    if (!deviceId || generation !== generationRef.current) return;
+    const current = await virtualDeviceApi.getVirtualDevice().catch(() => null);
+    if (
+      generation !== generationRef.current ||
+      !client.isConnected ||
+      current?.code !== 0 ||
+      !current.data?.isMicEnabled ||
+      transport !== transportRef.current ||
+      transport.connection.connectionState !== 'connected'
+    )
+      return;
+    await enable(deviceId);
+  }, [enable]);
+
   const registerAudioTransport = useCallback(
     (connection: RTCPeerConnection, sender: RTCRtpSender) => {
       let registered = true;
@@ -275,15 +308,13 @@ export const MicrophoneProvider = ({ children }: MicrophoneProviderProps) => {
         if (mountedRef.current) {
           setTransportReady(false);
         }
-        void disable();
+        interrupt();
       };
 
       const handleConnectionStateChange = () => {
-        if (
-          connection.connectionState === 'closed' ||
-          connection.connectionState === 'failed' ||
-          connection.signalingState === 'closed'
-        ) {
+        if (connection.connectionState === 'connected') void resume();
+        if (connection.connectionState === 'failed') interrupt();
+        if (connection.connectionState === 'closed' || connection.signalingState === 'closed') {
           unregister();
         }
       };
@@ -300,7 +331,7 @@ export const MicrophoneProvider = ({ children }: MicrophoneProviderProps) => {
 
       return unregister;
     },
-    [disable]
+    [interrupt, resume]
   );
 
   useEffect(() => {
@@ -343,46 +374,68 @@ export const MicrophoneProvider = ({ children }: MicrophoneProviderProps) => {
     };
   }, [disable, updateStatus]);
 
-  const requestEnable = useCallback(async (beforeDialog?: () => void) => {
-    if (statusRef.current !== 'disabled' || checking.current || dialog) return;
-    if (!canEnable) {
-      notifyError(new MicrophoneError('microphone.enableFailed'));
-      return;
-    }
-    const generation = generationRef.current;
-    checking.current = true;
-    setIsChecking(true);
-    try {
-      const hasDevice = await hasAudioInputDevice();
-      if (generation !== generationRef.current) return;
-      if (!hasDevice) {
-        beforeDialog?.();
-        setDialog('missing');
+  const requestEnable = useCallback(
+    async (beforeDialog?: () => void) => {
+      if (statusRef.current !== 'disabled' || checking.current || dialog) return;
+      recovery.current.cancel();
+      if (!canEnable) {
+        notifyError(new MicrophoneError('microphone.enableFailed'));
         return;
       }
-      const rsp = await virtualDeviceApi.getVirtualDevice();
-      if (generation !== generationRef.current) return;
-      if (rsp.code !== 0 || !rsp.data) throw new MicrophoneError('microphone.enableFailed');
-      if (!rsp.data.isMicEnabled) {
-        beforeDialog?.();
-        setDialog('mount');
+      const generation = generationRef.current;
+      checking.current = true;
+      setIsChecking(true);
+      try {
+        const hasDevice = await hasAudioInputDevice();
+        if (generation !== generationRef.current) return;
+        if (!hasDevice) {
+          beforeDialog?.();
+          setDialog('missing');
+          return;
+        }
+        const rsp = await virtualDeviceApi.getVirtualDevice();
+        if (generation !== generationRef.current) return;
+        if (rsp.code !== 0 || !rsp.data) throw new MicrophoneError('microphone.enableFailed');
+        if (!rsp.data.isMicEnabled) {
+          beforeDialog?.();
+          setDialog('mount');
+          return;
+        }
+      } catch (error) {
+        if (generation === generationRef.current) notifyError(error);
         return;
+      } finally {
+        if (generation === generationRef.current) {
+          checking.current = false;
+          setIsChecking(false);
+        }
       }
-    } catch (error) {
-      if (generation === generationRef.current) notifyError(error);
-      return;
-    } finally {
-      if (generation === generationRef.current) {
-        checking.current = false;
-        setIsChecking(false);
-      }
-    }
-    await enable();
-  }, [canEnable, dialog, enable, notifyError]);
+      await enable();
+    },
+    [canEnable, dialog, enable, notifyError]
+  );
 
   const value = useMemo<MicrophoneContextValue>(
-    () => ({ status, canEnable, isChecking, requestEnable, disable, registerAudioTransport }),
-    [status, canEnable, isChecking, requestEnable, disable, registerAudioTransport]
+    () => ({
+      status,
+      canEnable,
+      isChecking,
+      requestEnable,
+      disable,
+      interrupt,
+      resume,
+      registerAudioTransport
+    }),
+    [
+      status,
+      canEnable,
+      isChecking,
+      requestEnable,
+      disable,
+      interrupt,
+      resume,
+      registerAudioTransport
+    ]
   );
 
   return (

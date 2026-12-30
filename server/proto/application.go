@@ -8,8 +8,9 @@ const (
 )
 
 type GetVersionRsp struct {
-	Current string `json:"current"`
-	Latest  string `json:"latest"`
+	Current  string `json:"current"`
+	Latest   string `json:"latest"`
+	Firmware string `json:"firmware,omitempty"`
 }
 
 type GetPreviewRsp struct {

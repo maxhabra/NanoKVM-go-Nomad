@@ -2,29 +2,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import vm from 'node:vm';
-import ts from 'typescript';
+
+import { loadModule } from './test-module.mjs';
 
 const webRoot = path.resolve(import.meta.dirname, '..');
 const platformFile = path.join(webRoot, 'src/pages/desktop/menu/fullscreen/platform.ts');
 const componentFile = path.join(webRoot, 'src/pages/desktop/menu/fullscreen/index.tsx');
 
-function loadTypeScriptModule(file) {
-  const source = fs.readFileSync(file, 'utf8');
-  const output = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022
-    },
-    fileName: file
-  }).outputText;
-  const module = { exports: {} };
-
-  vm.runInNewContext(output, { exports: module.exports, module }, { filename: file });
-  return module.exports;
-}
-
-const platform = loadTypeScriptModule(platformFile);
+const platform = loadModule(platformFile);
 
 const userAgents = {
   iphoneSafari:

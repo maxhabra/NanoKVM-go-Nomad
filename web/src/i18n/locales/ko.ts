@@ -267,6 +267,7 @@ const ko = {
       inconsistentVideoMode: '재생이 일시중지되었습니다. 다른 비디오 모드가 재생 중입니다.',
       bandwidthWarning:
         '현재 비디오 설정에 비해 네트워크 대역폭이 부족할 수 있습니다. 비트레이트 또는 프레임 레이트를 낮춰 보세요.',
+      reconnecting: '다시 연결 중…',
       webrtcConnectionFailed: 'WebRTC 연결을 설정하지 못했습니다. Direct 영상 모드로 전환하세요.',
       webrtcUnavailable: {
         title: 'WebRTC를 사용할 수 없음',
@@ -320,6 +321,8 @@ const ko = {
       layouts: '키보드',
       currentKeyboard: '현재 키보드',
       virtual: '가상 키보드 표시',
+      additionalCompatibility: '추가 호환성',
+      punctuationReplaced: '호환성을 위해 문자 {{total}}개를 대체했습니다',
       canadianMultilingual: '캐나다 다국어 표준',
       layoutError: '대상 기기의 키보드 배열에 접근할 수 없습니다.',
       swapCommandCtrl: 'Cmd와 Ctrl 바꾸기',
@@ -916,6 +919,7 @@ const ko = {
         webcamUsbDisplay: '웹캠을 켜기 전에 USB 디스플레이 모드를 끄세요.',
         webcamEndpoints: '웹캠에는 빈 USB IN 엔드포인트가 두 개 필요합니다.',
         mouseJiggler: {
+          remaining: '남음',
           noMouse: '이 구성에서는 마우스 지글러를 사용할 수 없습니다. 마우스 모드를 선택하거나 단일 엔드포인트 모드를 끄세요.',
           title: '마우스 흔들기',
           description: '원격 호스트가 절전 모드로 진입하는 것을 방지',

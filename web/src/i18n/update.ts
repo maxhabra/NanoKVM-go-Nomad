@@ -1,6 +1,7 @@
 import type { SupportedLanguage } from './locale.ts';
 
 type UpdateMessages = {
+  release?: typeof releaseEn;
   server?: UpdateServerMessages;
   signatureVerification?: SignatureVerificationMessages;
   region?: RegionMessages;
@@ -1692,10 +1693,326 @@ const updateServerLocales: Record<SupportedLanguage, UpdateServerMessages> = {
   }
 };
 
+const releaseEn = {
+  installed: 'Installed versions',
+  firmware: 'Firmware',
+  base: 'Sipeed base',
+  compatible: 'Compatible firmware',
+  latest: 'Latest',
+  official: 'Official Sipeed',
+  checking: 'Checking…',
+  unavailable: 'Unavailable',
+  available: 'Update available',
+  current: 'Up to date',
+  github: 'View on GitHub',
+  manual: 'To install Nomad, download the bundle from GitHub and select “{{offline}}” below.',
+  warning: 'Installing this update may replace Nomad and remove its features. Continue?'
+};
+
+const releases: Record<SupportedLanguage, typeof releaseEn> = {
+  en: releaseEn,
+  de: {
+    installed: 'Installierte Versionen',
+    firmware: 'Firmwareversion',
+    base: 'Sipeed-Basis',
+    compatible: 'Kompatible Firmware',
+    latest: 'Neueste Version',
+    official: 'Offizielles Sipeed-Update',
+    checking: 'Suche läuft…',
+    unavailable: 'Nicht verfügbar',
+    available: 'Update verfügbar',
+    current: 'Aktuell',
+    github: 'Auf GitHub ansehen',
+    manual: 'Lade das Nomad-Paket von GitHub herunter und wähle unten „{{offline}}“.',
+    warning: 'Dieses Update kann Nomad ersetzen und seine Funktionen entfernen. Fortfahren?'
+  },
+  nl: {
+    installed: 'Geïnstalleerde versies',
+    firmware: 'Firmwareversie',
+    base: 'Sipeed-basis',
+    compatible: 'Compatibele firmware',
+    latest: 'Nieuwste versie',
+    official: 'Officiële Sipeed-update',
+    checking: 'Controleren…',
+    unavailable: 'Niet beschikbaar',
+    available: 'Update beschikbaar',
+    current: 'Bijgewerkt',
+    github: 'Bekijk op GitHub',
+    manual: 'Download het Nomad-pakket van GitHub en kies hieronder ‘{{offline}}’.',
+    warning: 'Deze update kan Nomad vervangen en de functies ervan verwijderen. Doorgaan?'
+  },
+  da: {
+    installed: 'Installerede versioner',
+    firmware: 'Firmwareversion',
+    base: 'Sipeed-base',
+    compatible: 'Kompatibel firmware',
+    latest: 'Seneste version',
+    official: 'Officiel Sipeed-opdatering',
+    checking: 'Søger…',
+    unavailable: 'Ikke tilgængelig',
+    available: 'Opdatering tilgængelig',
+    current: 'Opdateret',
+    github: 'Se på GitHub',
+    manual: 'Hent Nomad-pakken fra GitHub, og vælg “{{offline}}” nedenfor.',
+    warning: 'Denne opdatering kan erstatte Nomad og fjerne dets funktioner. Fortsæt?'
+  },
+  es: {
+    installed: 'Versiones instaladas',
+    firmware: 'Versión de firmware',
+    base: 'Base de Sipeed',
+    compatible: 'Firmware compatible',
+    latest: 'Última versión',
+    official: 'Sipeed oficial',
+    checking: 'Buscando…',
+    unavailable: 'No disponible',
+    available: 'Actualización disponible',
+    current: 'Al día',
+    github: 'Ver en GitHub',
+    manual:
+      'Para instalar Nomad, descarga el paquete de GitHub y selecciona «{{offline}}» más abajo.',
+    warning: 'Esta actualización puede reemplazar Nomad y eliminar sus funciones. ¿Continuar?'
+  },
+  it: {
+    installed: 'Versioni installate',
+    firmware: 'Versione firmware',
+    base: 'Base Sipeed',
+    compatible: 'Firmware compatibile',
+    latest: 'Ultima versione',
+    official: 'Sipeed ufficiale',
+    checking: 'Verifica…',
+    unavailable: 'Non disponibile',
+    available: 'Aggiornamento disponibile',
+    current: 'Aggiornato',
+    github: 'Vedi su GitHub',
+    manual:
+      'Per installare Nomad, scarica il pacchetto da GitHub e seleziona «{{offline}}» qui sotto.',
+    warning: 'Questo aggiornamento potrebbe sostituire Nomad e rimuoverne le funzioni. Continuare?'
+  },
+  id: {
+    installed: 'Versi terpasang',
+    firmware: 'Versi firmware',
+    base: 'Basis Sipeed',
+    compatible: 'Firmware yang kompatibel',
+    latest: 'Versi terbaru',
+    official: 'Sipeed resmi',
+    checking: 'Memeriksa…',
+    unavailable: 'Tidak tersedia',
+    available: 'Pembaruan tersedia',
+    current: 'Sudah terbaru',
+    github: 'Lihat di GitHub',
+    manual: 'Untuk memasang Nomad, unduh paket dari GitHub lalu pilih “{{offline}}” di bawah.',
+    warning: 'Pembaruan ini dapat menggantikan Nomad dan menghapus fiturnya. Lanjutkan?'
+  },
+  pl: {
+    installed: 'Zainstalowane wersje',
+    firmware: 'Wersja firmware',
+    base: 'Wersja bazowa Sipeed',
+    compatible: 'Zgodny firmware',
+    latest: 'Najnowsza wersja',
+    official: 'Oficjalna wersja Sipeed',
+    checking: 'Sprawdzanie…',
+    unavailable: 'Niedostępne',
+    available: 'Dostępna aktualizacja',
+    current: 'Aktualne',
+    github: 'Zobacz na GitHubie',
+    manual: 'Aby zainstalować Nomad, pobierz pakiet z GitHuba i wybierz poniżej „{{offline}}”.',
+    warning: 'Ta aktualizacja może zastąpić Nomad i usunąć jego funkcje. Kontynuować?'
+  },
+  ru: {
+    installed: 'Установленные версии',
+    firmware: 'Прошивка',
+    base: 'Базовая версия Sipeed',
+    compatible: 'Совместимая прошивка',
+    latest: 'Последняя версия',
+    official: 'Официальная версия Sipeed',
+    checking: 'Проверка…',
+    unavailable: 'Недоступно',
+    available: 'Доступно обновление',
+    current: 'Обновлений нет',
+    github: 'Открыть на GitHub',
+    manual: 'Для установки Nomad скачайте пакет с GitHub и выберите «{{offline}}» ниже.',
+    warning: 'Обновление может заменить Nomad и удалить его функции. Продолжить?'
+  },
+  uk: {
+    installed: 'Установлені версії',
+    firmware: 'Прошивка',
+    base: 'Базова версія Sipeed',
+    compatible: 'Сумісна прошивка',
+    latest: 'Остання версія',
+    official: 'Офіційна версія Sipeed',
+    checking: 'Перевірка…',
+    unavailable: 'Недоступно',
+    available: 'Доступне оновлення',
+    current: 'Оновлень немає',
+    github: 'Переглянути на GitHub',
+    manual: 'Щоб установити Nomad, завантажте пакет із GitHub і виберіть нижче «{{offline}}».',
+    warning: 'Це оновлення може замінити Nomad і видалити його функції. Продовжити?'
+  },
+  ko: {
+    installed: '설치된 버전',
+    firmware: '펌웨어',
+    base: 'Sipeed 기본 버전',
+    compatible: '호환 펌웨어',
+    latest: '최신 버전',
+    official: 'Sipeed 공식 버전',
+    checking: '확인 중…',
+    unavailable: '확인 불가',
+    available: '업데이트 가능',
+    current: '최신 상태',
+    github: 'GitHub에서 보기',
+    manual:
+      'Nomad를 설치하려면 GitHub에서 패키지를 다운로드한 후 아래에서 “{{offline}}”를 선택하세요.',
+    warning:
+      '이 업데이트를 설치하면 Nomad가 대체되고 해당 기능이 사라질 수 있습니다. 계속하시겠습니까?'
+  },
+  ja: {
+    installed: 'インストール済みのバージョン',
+    firmware: 'ファームウェア',
+    base: 'Sipeed ベース版',
+    compatible: '対応ファームウェア',
+    latest: '最新版',
+    official: 'Sipeed 公式版',
+    checking: '確認中…',
+    unavailable: '取得できません',
+    available: '更新あり',
+    current: '最新です',
+    github: 'GitHub で見る',
+    manual:
+      'Nomad をインストールするには、GitHub からパッケージをダウンロードし、下の「{{offline}}」を選択してください。',
+    warning: 'この更新により Nomad が上書きされ、機能が失われる可能性があります。続行しますか？'
+  },
+  hu: {
+    installed: 'Telepített verziók',
+    firmware: 'Firmware-verzió',
+    base: 'Sipeed alapverzió',
+    compatible: 'Kompatibilis firmware',
+    latest: 'Legújabb verzió',
+    official: 'Hivatalos Sipeed',
+    checking: 'Keresés…',
+    unavailable: 'Nem érhető el',
+    available: 'Frissítés érhető el',
+    current: 'Naprakész',
+    github: 'Megnyitás a GitHubon',
+    manual:
+      'A Nomad telepítéséhez töltse le a csomagot a GitHubról, majd válassza lent a „{{offline}}” lehetőséget.',
+    warning: 'A frissítés felülírhatja a Nomadot, és eltávolíthatja a funkcióit. Folytatja?'
+  },
+  vi: {
+    installed: 'Phiên bản đã cài đặt',
+    firmware: 'Phiên bản firmware',
+    base: 'Bản gốc Sipeed',
+    compatible: 'Firmware tương thích',
+    latest: 'Bản mới nhất',
+    official: 'Sipeed chính thức',
+    checking: 'Đang kiểm tra…',
+    unavailable: 'Không khả dụng',
+    available: 'Có bản cập nhật',
+    current: 'Đã cập nhật',
+    github: 'Xem trên GitHub',
+    manual: 'Để cài đặt Nomad, hãy tải gói từ GitHub rồi chọn “{{offline}}” bên dưới.',
+    warning: 'Bản cập nhật này có thể thay thế Nomad và xóa các tính năng của Nomad. Tiếp tục?'
+  },
+  cz: {
+    installed: 'Nainstalované verze',
+    firmware: 'Verze firmwaru',
+    base: 'Základní verze Sipeed',
+    compatible: 'Kompatibilní firmware',
+    latest: 'Nejnovější verze',
+    official: 'Oficiální verze Sipeed',
+    checking: 'Kontrola…',
+    unavailable: 'Nedostupné',
+    available: 'K dispozici je aktualizace',
+    current: 'Aktuální',
+    github: 'Zobrazit na GitHubu',
+    manual:
+      'Chcete-li nainstalovat Nomad, stáhněte balíček z GitHubu a níže vyberte „{{offline}}“.',
+    warning: 'Tato aktualizace může přepsat Nomad a odebrat jeho funkce. Pokračovat?'
+  },
+  nb: {
+    installed: 'Installerte versjoner',
+    firmware: 'Fastvare',
+    base: 'Sipeed-base',
+    compatible: 'Kompatibel fastvare',
+    latest: 'Nyeste versjon',
+    official: 'Offisiell Sipeed-oppdatering',
+    checking: 'Søker…',
+    unavailable: 'Utilgjengelig',
+    available: 'Oppdatering tilgjengelig',
+    current: 'Oppdatert',
+    github: 'Vis på GitHub',
+    manual: 'Last ned Nomad-pakken fra GitHub og velg «{{offline}}» nedenfor.',
+    warning: 'Denne oppdateringen kan erstatte Nomad og fjerne funksjonene. Fortsette?'
+  },
+  th: {
+    installed: 'เวอร์ชันที่ติดตั้ง',
+    firmware: 'เฟิร์มแวร์',
+    base: 'เวอร์ชันพื้นฐานของ Sipeed',
+    compatible: 'เฟิร์มแวร์ที่รองรับ',
+    latest: 'เวอร์ชันล่าสุด',
+    official: 'Sipeed อย่างเป็นทางการ',
+    checking: 'กำลังตรวจสอบ…',
+    unavailable: 'ตรวจสอบไม่ได้',
+    available: 'มีอัปเดต',
+    current: 'เป็นเวอร์ชันล่าสุดแล้ว',
+    github: 'ดูบน GitHub',
+    manual:
+      'หากต้องการติดตั้ง Nomad ให้ดาวน์โหลดแพ็กเกจจาก GitHub แล้วเลือก “{{offline}}” ด้านล่าง',
+    warning: 'การอัปเดตนี้อาจแทนที่ Nomad และลบฟีเจอร์ของ Nomad ต้องการดำเนินการต่อหรือไม่'
+  },
+  fr: {
+    installed: 'Versions installées',
+    firmware: 'Micrologiciel',
+    base: 'Base Sipeed',
+    compatible: 'Micrologiciel compatible',
+    latest: 'Dernière version',
+    official: 'Sipeed officiel',
+    checking: 'Vérification…',
+    unavailable: 'Indisponible',
+    available: 'Mise à jour disponible',
+    current: 'À jour',
+    github: 'Voir sur GitHub',
+    manual:
+      'Pour installer Nomad, téléchargez le fichier sur GitHub et sélectionnez « {{offline}} » ci-dessous.',
+    warning:
+      'Cette mise à jour risque de remplacer Nomad et de supprimer ses fonctionnalités. Continuer ?'
+  },
+  zh: {
+    installed: '已安装版本',
+    firmware: '固件版本',
+    base: 'Sipeed 基础版本',
+    compatible: '兼容固件',
+    latest: '最新版本',
+    official: 'Sipeed 官方',
+    checking: '正在检查…',
+    unavailable: '暂不可用',
+    available: '有可用更新',
+    current: '已是最新版本',
+    github: '在 GitHub 上查看',
+    manual: '如需安装 Nomad，请从 GitHub 下载更新包，然后选择下方的“{{offline}}”。',
+    warning: '安装此更新可能会覆盖 Nomad 并移除其功能。是否继续？'
+  },
+  zh_tw: {
+    installed: '已安裝版本',
+    firmware: '韌體版本',
+    base: 'Sipeed 基礎版本',
+    compatible: '相容韌體',
+    latest: '最新版本',
+    official: 'Sipeed 官方',
+    checking: '正在檢查…',
+    unavailable: '暫時無法取得',
+    available: '有可用更新',
+    current: '已是最新版本',
+    github: '在 GitHub 上查看',
+    manual: '若要安裝 Nomad，請從 GitHub 下載更新套件，然後選擇下方的「{{offline}}」。',
+    warning: '安裝此更新可能會覆蓋 Nomad 並移除其功能。是否繼續？'
+  }
+};
+
 export default function updateMessages(language: string): UpdateMessages {
   const normalized = language as SupportedLanguage;
   return {
     ...(locales[normalized] ?? en),
+    release: releases[normalized] ?? releaseEn,
     server: updateServerLocales[normalized] ?? updateServerLocales.en,
     region: regionLocales[normalized] ?? regionLocales.en,
     signatureVerification:

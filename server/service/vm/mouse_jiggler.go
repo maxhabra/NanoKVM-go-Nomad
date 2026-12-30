@@ -24,7 +24,17 @@ func (s *Service) SetMouseJiggler(c *gin.Context) {
 		return
 	}
 
-	state, err := jiggler.GetJiggler().Configure(req.Enabled, req.Mode, req.MaxHours)
+	// Older dashboards send whole hours.
+	if req.MaxHours != nil {
+		seconds := int64(*req.MaxHours) * 3600
+		req.MaxSeconds = &seconds
+	}
+	var state jiggler.Status
+	if req.StartMs != nil {
+		state, err = jiggler.GetJiggler().Start(*req.StartMs)
+	} else {
+		state, err = jiggler.GetJiggler().Configure(req.Enabled, req.Mode, req.MaxSeconds)
+	}
 	if err != nil {
 		if err == jiggler.ErrNoMouseEndpoint {
 			rsp.ErrRsp(c, -3, err.Error())

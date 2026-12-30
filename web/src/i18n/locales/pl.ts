@@ -271,6 +271,7 @@ const pl = {
       inconsistentVideoMode: 'Odtwarzanie wstrzymane. Odtwarzany jest inny tryb wideo.',
       bandwidthWarning:
         'Przepustowość sieci może być niewystarczająca dla bieżących ustawień wideo. Spróbuj obniżyć szybkość transmisji lub liczbę klatek na sekundę.',
+      reconnecting: 'Ponowne łączenie…',
       webrtcConnectionFailed:
         'Nie udało się nawiązać połączenia WebRTC. Przełącz na tryb wideo Direct.',
       webrtcUnavailable: {
@@ -327,6 +328,8 @@ const pl = {
       layouts: 'Klawiatury',
       currentKeyboard: 'Aktualna klawiatura',
       virtual: 'Pokaż klawiaturę wirtualną',
+      additionalCompatibility: 'Dodatkowa zgodność',
+      punctuationReplaced: 'Liczba znaków zastąpionych dla zgodności ({{total}})',
       canadianMultilingual: 'Kanadyjski wielojęzyczny standardowy',
       layoutError: 'Nie można uzyskać dostępu do układu klawiatury urządzenia docelowego.',
       swapCommandCtrl: 'Zamień Cmd i Ctrl',
@@ -932,6 +935,7 @@ const pl = {
         webcamUsbDisplay: 'Przed włączeniem kamery wyłącz tryb wyświetlacza USB.',
         webcamEndpoints: 'Kamera wymaga dwóch wolnych punktów końcowych USB IN.',
         mouseJiggler: {
+          remaining: 'pozostało',
           noMouse: 'Symulator ruchu myszy nie działa w tej konfiguracji. Wybierz tryb myszy lub wyłącz tryb pojedynczego punktu końcowego.',
           title: 'Jiggler myszy',
           description: 'Uniemożliwia uśpienie zdalnego hosta',

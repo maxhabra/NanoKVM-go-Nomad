@@ -272,6 +272,7 @@ const cz = {
       inconsistentVideoMode: 'Přehrávání pozastaveno. Přehrává se jiný režim videa.',
       bandwidthWarning:
         'Síťová šířka pásma nemusí pro aktuální nastavení videa stačit. Zkuste snížit datový tok nebo snímkovou frekvenci.',
+      reconnecting: 'Opětovné připojování…',
       webrtcConnectionFailed:
         'Připojení WebRTC se nepodařilo navázat. Přepněte na režim videa Direct.',
       webrtcUnavailable: {
@@ -327,6 +328,8 @@ const cz = {
       layouts: 'Klávesnice',
       currentKeyboard: 'Aktuální klávesnice',
       virtual: 'Zobrazit virtuální klávesnici',
+      additionalCompatibility: 'Rozšířená kompatibilita',
+      punctuationReplaced: 'Počet nahrazených znaků pro kompatibilitu ({{total}})',
       canadianMultilingual: 'Kanadské vícejazyčné standardní',
       layoutError: 'Nelze získat přístup k rozložení klávesnice cílového zařízení.',
       swapCommandCtrl: 'Prohodit Cmd a Ctrl',
@@ -931,6 +934,7 @@ const cz = {
         webcamUsbDisplay: 'Před zapnutím webkamery vypněte režim USB displeje.',
         webcamEndpoints: 'Webkamera vyžaduje dva volné vstupní koncové body USB.',
         mouseJiggler: {
+          remaining: 'zbývá',
           noMouse: 'V tomto režimu nelze simulovat pohyb myši. Vyberte režim myši nebo vypněte režim jednoho koncového bodu.',
           title: 'Pohyb myši (Jiggler)',
           description: 'Zabraňte spánku vzdáleného hostitele',

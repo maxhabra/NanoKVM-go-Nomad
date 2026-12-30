@@ -275,6 +275,7 @@ const nb = {
       inconsistentVideoMode: 'Avspillingen er satt på pause. En annen videomodus spilles av.',
       bandwidthWarning:
         'Nettverksbåndbredden kan være utilstrekkelig for gjeldende videoinnstillinger. Prøv å redusere bithastigheten eller bildefrekvensen.',
+      reconnecting: 'Kobler til på nytt…',
       webrtcConnectionFailed:
         'WebRTC-tilkoblingen kunne ikke opprettes. Bytt til Direct-videomodus.',
       webrtcUnavailable: {
@@ -330,6 +331,8 @@ const nb = {
       layouts: 'Tastaturer',
       currentKeyboard: 'Gjeldende tastatur',
       virtual: 'Vis virtuelt tastatur',
+      additionalCompatibility: 'Utvidet kompatibilitet',
+      punctuationReplaced: 'Antall tegn erstattet av hensyn til kompatibilitet ({{total}})',
       canadianMultilingual: 'Kanadisk flerspråklig standard',
       layoutError: 'Fikk ikke tilgang til tastaturoppsettet på målenheten.',
       swapCommandCtrl: 'Bytt Cmd og Ctrl',
@@ -933,6 +936,7 @@ const nb = {
         webcamUsbDisplay: 'Slå av USB-skjermmodus før du aktiverer webkameraet.',
         webcamEndpoints: 'Webkameraet krever to ledige USB IN-endepunkter.',
         mouseJiggler: {
+          remaining: 'igjen',
           noMouse: 'Musebevegelse kan ikke simuleres med dette oppsettet. Velg en musemodus eller slå av modusen med ett endepunkt.',
           title: 'Mus Jiggler',
           description: 'Hindre den eksterne verten fra å sove',

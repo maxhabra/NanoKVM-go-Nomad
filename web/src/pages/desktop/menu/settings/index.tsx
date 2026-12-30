@@ -19,10 +19,8 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
-import * as api from '@/api/application.ts';
 import * as ls from '@/lib/localstorage.ts';
 import { isMockedDevelopment } from '@/lib/runtime-mode.ts';
-import { isNewerVersion } from '@/lib/version.ts';
 import { isKeyboardEnableAtom } from '@/jotai/keyboard.ts';
 import {
   isSettingsDetailOpenAtom,
@@ -44,6 +42,7 @@ import { Device } from './device';
 import { RemoteNetwork } from './remote-network';
 import { Screen } from './screen';
 import { Update } from './update';
+import { checkNomadRelease, checkOnlineRelease } from './update/releases.ts';
 
 const mobileIconButtonClass =
   'flex size-9 items-center justify-center rounded bg-transparent text-neutral-300 transition-colors enabled:hover:bg-neutral-700 enabled:hover:text-white enabled:active:bg-neutral-600/70';
@@ -101,23 +100,24 @@ export const Settings = ({ tooltipPlacement = 'bottom' }: SettingsProps) => {
   }, [store]);
 
   useEffect(() => {
-    const skip = ls.getSkipUpdate();
-    if (!skip) {
-      checkForUpdates();
-    }
-  }, []);
-
-  function checkForUpdates() {
-    api.getVersion().then((rsp: any) => {
-      if (rsp.code !== 0) {
-        return;
-      }
-
-      if (isNewerVersion(rsp.data.latest, rsp.data.current)) {
+    if (ls.getSkipUpdate()) return;
+    let cancelled = false;
+    const notify = (release: { available: boolean } | null) => {
+      if (
+        !cancelled &&
+        release?.available &&
+        !ls.getSkipUpdate() &&
+        store.get(settingTabAtom) !== 'update'
+      ) {
         setIsUpdateAvailable(true);
       }
-    });
-  }
+    };
+    void checkOnlineRelease().then(notify);
+    void checkNomadRelease().then(notify);
+    return () => {
+      cancelled = true;
+    };
+  }, [store]);
 
   function changeTab(tab: SettingTab) {
     if (isLocked) {

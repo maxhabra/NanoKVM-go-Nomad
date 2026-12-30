@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import vm from 'node:vm';
-import ts from 'typescript';
+
+import { loadRelativeModule } from './test-module.mjs';
 
 const webRoot = path.resolve(import.meta.dirname, '..');
 const mobileStepsFile = path.join(webRoot, 'src/pages/desktop/onboarding/mobile/steps.ts');
@@ -15,45 +15,12 @@ const mobileControllerFile = path.join(
 );
 const desktopControllerFile = path.join(webRoot, 'src/pages/desktop/onboarding/index.tsx');
 
-// mobile/steps.ts imports ../steps.ts, so the loader must follow relative
-// requires (the running specifier keeps its .ts extension). Bare/aliased ids
-// stay unresolvable and fail loudly, matching the single-module loaders.
-function loadTsModule(entryFile, cache = new Map()) {
-  const resolved = path.resolve(entryFile);
-  if (cache.has(resolved)) return cache.get(resolved).exports;
-  const module = { exports: {} };
-  cache.set(resolved, module);
-  const output = ts.transpileModule(fs.readFileSync(resolved, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-    fileName: resolved
-  }).outputText;
-  vm.runInNewContext(
-    output,
-    {
-      exports: module.exports,
-      module,
-      require(id) {
-        if (typeof id !== 'string' || !id.startsWith('.')) {
-          throw new Error(`unexpected module: ${id}`);
-        }
-        const target = path.resolve(
-          path.dirname(resolved),
-          id.endsWith('.ts') ? id : `${id}.ts`
-        );
-        return loadTsModule(target, cache);
-      }
-    },
-    { filename: resolved }
-  );
-  return module.exports;
-}
-
 const moduleCache = new Map();
-const { shouldOfferMobileOnboarding, MOBILE_ONBOARDING_VERSION } = loadTsModule(
+const { shouldOfferMobileOnboarding, MOBILE_ONBOARDING_VERSION } = loadRelativeModule(
   mobileStepsFile,
   moduleCache
 );
-const { shouldOfferOnboarding } = loadTsModule(offerFile, moduleCache);
+const { shouldOfferOnboarding } = loadRelativeModule(offerFile, moduleCache);
 
 // The all-permissive mobile input. The backend/mock default completion value
 // is the empty string (never completed); null means "unknown" and must stay

@@ -273,6 +273,7 @@ const it = {
       inconsistentVideoMode: "Riproduzione in pausa. È in riproduzione un'altra modalità video.",
       bandwidthWarning:
         'La larghezza di banda della rete potrebbe non essere sufficiente per le impostazioni video attuali. Prova a ridurre il bitrate o la frequenza dei fotogrammi.',
+      reconnecting: 'Riconnessione…',
       webrtcConnectionFailed:
         'Impossibile stabilire la connessione WebRTC. Passa a una modalità video Direct.',
       webrtcUnavailable: {
@@ -329,6 +330,8 @@ const it = {
       layouts: 'Tastiere',
       currentKeyboard: 'Tastiera attuale',
       virtual: 'Mostra tastiera virtuale',
+      additionalCompatibility: 'Compatibilità aggiuntiva',
+      punctuationReplaced: 'Caratteri sostituiti per compatibilità ({{total}})',
       canadianMultilingual: 'Canadese multilingue standard',
       layoutError: 'Impossibile accedere al layout di tastiera del dispositivo di destinazione.',
       swapCommandCtrl: 'Scambia Cmd e Ctrl',
@@ -938,6 +941,7 @@ const it = {
         webcamUsbDisplay: 'Disattiva la modalità schermo USB prima di attivare la webcam.',
         webcamEndpoints: 'La webcam richiede due endpoint USB IN liberi.',
         mouseJiggler: {
+          remaining: 'rimanenti',
           noMouse: 'Il simulatore di movimento del mouse non funziona con questa configurazione. Seleziona una modalità mouse o disattiva la modalità a endpoint singolo.',
           title: 'Muovi il mouse',
           description: "Impedisce la sospensione dell'host remoto",

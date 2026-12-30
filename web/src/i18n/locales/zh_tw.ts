@@ -254,6 +254,7 @@ const zh_tw = {
       captureDisabled: '視訊擷取已關閉，請前往「設定 > 設備 > 視訊擷取」開啟。',
       inconsistentVideoMode: '播放已暫停。另一種視訊模式正在播放。',
       bandwidthWarning: '目前網路頻寬可能不足以承載視訊設定，建議降低位元率或幀率。',
+      reconnecting: '正在重新連線…',
       webrtcConnectionFailed: 'WebRTC 連線未建立，請切換到 Direct 視訊模式。',
       webrtcUnavailable: {
         title: 'WebRTC 無法使用',
@@ -305,6 +306,8 @@ const zh_tw = {
       layouts: '鍵盤',
       currentKeyboard: '目前的鍵盤',
       virtual: '顯示虛擬鍵盤',
+      additionalCompatibility: '增強相容性',
+      punctuationReplaced: '已為相容性替換 {{total}} 個字元',
       canadianMultilingual: '加拿大多語言標準',
       layoutError: '無法存取目標裝置的鍵盤配置。',
       swapCommandCtrl: '交換 Cmd 和 Ctrl',
@@ -873,6 +876,7 @@ const zh_tw = {
         webcamUsbDisplay: '請先關閉 USB 顯示模式，再啟用網路攝影機。',
         webcamEndpoints: '網路攝影機需要兩個可用的 USB IN 端點。',
         mouseJiggler: {
+          remaining: '剩餘',
           noMouse: '目前的設定無法使用滑鼠抖動器。請選擇滑鼠模式或關閉單一端點模式。',
           title: '滑鼠抖動模式 (Mouse Jiggler)',
           description: '避免遠端主機進入休眠狀態',

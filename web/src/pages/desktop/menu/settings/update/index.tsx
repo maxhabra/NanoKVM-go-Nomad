@@ -1,19 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
-import {
-  CheckCircleOutlined,
-  LoadingOutlined,
-  RocketOutlined,
-  SmileOutlined
-} from '@ant-design/icons';
-import { Button, Divider, Modal, Result, Spin } from 'antd';
+import { CheckCircleOutlined } from '@ant-design/icons';
+import { Button, Divider, Modal, Result } from 'antd';
 import clsx from 'clsx';
-import { ChevronRightIcon, FileArchiveIcon } from 'lucide-react';
+import { ChevronRightIcon, ExternalLinkIcon, FileArchiveIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import * as api from '@/api/application.ts';
 import type { ApplicationUpdateStatus } from '@/api/application.ts';
-import { projectUrl, releaseName } from '@/lib/branding.ts';
-import { isNewerVersion, normalizeVersion } from '@/lib/version.ts';
+import { getInfo } from '@/api/vm.ts';
+import { installedNomad, projectUrl } from '@/lib/branding.ts';
+import { normalizeVersion } from '@/lib/version.ts';
 import { client } from '@/lib/websocket.ts';
 import { ButtonBase } from '@/components/ui/button-base.tsx';
 
@@ -32,6 +28,8 @@ import {
   updateErrorTranslationKey
 } from './model.ts';
 import { Preview } from './preview.tsx';
+import { ReleaseRow } from './release-row.tsx';
+import { checkNomadRelease, checkOnlineRelease } from './releases.ts';
 import { UpdateServer } from './server.tsx';
 import { SignatureVerification } from './signature-verification.tsx';
 import { Updating } from './updating.tsx';
@@ -43,10 +41,9 @@ type UpdateProps = {
 type PageStatus =
   | ''
   | 'loading'
+  | 'checking'
   | 'updating'
-  | 'outdated'
-  | 'latest'
-  | 'query-failed'
+  | 'ready'
   | 'failed'
   | 'succeeded';
 
@@ -71,10 +68,11 @@ export const Update = ({ setIsLocked }: UpdateProps) => {
 
   const [pageStatus, setPageStatus] = useState<PageStatus>('');
   const [updateStatus, setUpdateStatus] = useState<ApplicationUpdateStatus>(initialUpdateStatus);
-  const [currentVersion, setCurrentVersion] = useState('');
-  const [latestVersion, setLatestVersion] = useState('');
+  const [device, setDevice] = useState<{ firmware: string; application: string }>();
+  const [server, setServer] = useState<string | null>(null);
+  const [online, setOnline] = useState<Awaited<ReturnType<typeof checkOnlineRelease>>>();
+  const [nomad, setNomad] = useState<Awaited<ReturnType<typeof checkNomadRelease>>>();
   const [errMsg, setErrMsg] = useState('');
-  const [tipMsg, setTipMsg] = useState('');
   const [offlineFileError, setOfflineFileError] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -175,62 +173,46 @@ export const Update = ({ setIsLocked }: UpdateProps) => {
     );
   }, []);
 
-  const checkForUpdates = useCallback(
-    async (requestGeneration = generationRef.current) => {
-      if (
-        requestGeneration !== generationRef.current ||
-        busyRef.current ||
-        operationIdRef.current ||
-        versionCheckingRef.current
-      ) {
-        return;
-      }
-      versionCheckingRef.current = true;
-      const versionRequest = ++versionRequestRef.current;
-      setPageStatus('loading');
+  const checkForUpdates = useCallback(async (requestGeneration = generationRef.current) => {
+    if (
+      requestGeneration !== generationRef.current ||
+      busyRef.current ||
+      operationIdRef.current ||
+      versionCheckingRef.current
+    ) {
+      return;
+    }
+    versionCheckingRef.current = true;
+    const versionRequest = ++versionRequestRef.current;
+    setPageStatus('checking');
+    setOnline(undefined);
+    setNomad(undefined);
+    const isCurrent = () =>
+      mountedRef.current &&
+      requestGeneration === generationRef.current &&
+      versionRequest === versionRequestRef.current &&
+      !operationIdRef.current;
 
-      try {
-        const rsp = await api.getVersion();
-        if (
-          !mountedRef.current ||
-          requestGeneration !== generationRef.current ||
-          versionRequest !== versionRequestRef.current ||
-          operationIdRef.current
-        ) {
-          return;
+    // Neither release server is needed to read the installed versions.
+    void getInfo()
+      .then(({ code, data }) => {
+        if (isCurrent() && code === 0) {
+          setDevice({ firmware: data.image, application: normalizeVersion(data.application) });
         }
-        if (rsp.code !== 0 || !rsp.data) throw new Error('invalid version response');
+      })
+      .catch(() => {
+        // Keep the local build details if the device info request failed.
+      });
+    void checkNomadRelease().then((release) => {
+      if (isCurrent()) setNomad(release);
+    });
 
-        const current = normalizeVersion(rsp.data.current);
-        const latest = normalizeVersion(rsp.data.latest);
-        setCurrentVersion(current);
-        setLatestVersion(latest);
-
-        const hasUpdate = isNewerVersion(latest, current);
-        setTipMsg(hasUpdate ? t('settings.update.available') : '');
-        setPageStatus(hasUpdate ? 'outdated' : 'latest');
-      } catch {
-        if (
-          !mountedRef.current ||
-          requestGeneration !== generationRef.current ||
-          versionRequest !== versionRequestRef.current ||
-          operationIdRef.current
-        ) {
-          return;
-        }
-        setPageStatus('query-failed');
-        setErrMsg(t('settings.update.queryFailed'));
-      } finally {
-        if (
-          requestGeneration === generationRef.current &&
-          versionRequest === versionRequestRef.current
-        ) {
-          versionCheckingRef.current = false;
-        }
-      }
-    },
-    [t]
-  );
+    const release = await checkOnlineRelease();
+    if (!isCurrent()) return;
+    versionCheckingRef.current = false;
+    setOnline(release);
+    setPageStatus('ready');
+  }, []);
 
   const applyStatus = useCallback(
     (next: ApplicationUpdateStatus, requestGeneration: number) => {
@@ -507,9 +489,33 @@ export const Update = ({ setIsLocked }: UpdateProps) => {
     return (error as { response?: { data?: { data?: unknown } } }).response?.data?.data;
   }
 
+  const showReleases = !isUpdating && pageStatus !== 'failed' && pageStatus !== 'succeeded';
+  const onlineSource =
+    server === null
+      ? t('settings.update.sourceOnline')
+      : server
+        ? t('settings.update.server.title')
+        : t('settings.update.release.official');
+
+  function confirmOnlineUpdate() {
+    const versionRequest = versionRequestRef.current;
+    modal.confirm({
+      title: `${onlineSource} · ${online?.latest}`,
+      content: t('settings.update.release.warning'),
+      okText: t('settings.update.install'),
+      cancelText: t('settings.update.cancel'),
+      centered: true,
+      onOk: () => {
+        if (mountedRef.current && versionRequest === versionRequestRef.current) void updateOnline();
+      }
+    });
+  }
+
   async function updateOnline() {
     if (
-      pageStatus !== 'outdated' ||
+      pageStatus !== 'ready' ||
+      !online?.available ||
+      server === null ||
       busyRef.current ||
       previewBusyRef.current ||
       isBusy ||
@@ -772,13 +778,85 @@ export const Update = ({ setIsLocked }: UpdateProps) => {
   return (
     <>
       {contextHolder}
-      <div className="text-base font-bold">{t('settings.update.title')}</div>
-      <div className="mt-1 text-sm text-neutral-400">{releaseName}</div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="text-base font-bold">{t('settings.update.release.installed')}</div>
+        {showReleases && (
+          <Button
+            size="small"
+            disabled={
+              isBusy || isUpdateServerPending || pageStatus === 'checking' || nomad === undefined
+            }
+            onClick={() => void checkForUpdates()}
+          >
+            {t('settings.update.retry')}
+          </Button>
+        )}
+      </div>
+      <dl className="mb-0 mt-4 grid gap-2 rounded-lg bg-neutral-800 p-3 text-sm sm:grid-cols-3">
+        <div className="flex items-center justify-between gap-2 sm:block">
+          <dt className="text-xs text-neutral-400">{t('settings.update.release.firmware')}</dt>
+          <dd className="m-0 break-all sm:mt-1">{device?.firmware || '—'}</dd>
+        </div>
+        <div className="flex items-center justify-between gap-2 sm:block">
+          <dt className="text-xs text-neutral-400">{t('settings.update.release.base')}</dt>
+          <dd className="m-0 break-all sm:mt-1">
+            {online?.current || device?.application || installedNomad.version}
+          </dd>
+        </div>
+        <div className="flex items-center justify-between gap-2 sm:block">
+          <dt className="text-xs text-neutral-400">Nomad</dt>
+          <dd className="m-0 sm:mt-1">Build #{installedNomad.build}</dd>
+        </div>
+      </dl>
+      <div className="mt-2 text-xs text-neutral-400">
+        Nomad · {t('settings.update.release.compatible')} {installedNomad.firmware}
+      </div>
+      {showReleases && (
+        <div className="mt-3 divide-y divide-neutral-700">
+          <ReleaseRow
+            name={onlineSource}
+            latest={online?.latest}
+            firmware={online?.firmware}
+            available={online?.available}
+            checking={online === undefined}
+          >
+            {pageStatus === 'ready' && online?.available && (
+              <Button
+                type="primary"
+                size="small"
+                disabled={isBusy || isUpdateServerPending || server === null}
+                onClick={confirmOnlineUpdate}
+              >
+                {t('settings.update.install')}
+              </Button>
+            )}
+          </ReleaseRow>
+          <ReleaseRow
+            name="Nomad"
+            latest={nomad ? `${nomad.version} · Build #${nomad.build}` : undefined}
+            firmware={nomad?.firmware}
+            available={nomad?.available}
+            checking={nomad === undefined}
+          >
+            <a
+              href={`${projectUrl}/releases/latest`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-sm text-blue-400 hover:text-blue-300"
+            >
+              {t('settings.update.release.github')} <ExternalLinkIcon size={14} />
+            </a>
+          </ReleaseRow>
+          <p className="m-0 text-xs text-neutral-400">
+            {t('settings.update.release.manual', { offline: t('settings.update.offlineTitle') })}
+          </p>
+        </div>
+      )}
       <Divider className="opacity-50" />
 
       <Preview
         checkForUpdates={() => void checkForUpdates()}
-        disabled={isBusy || isUpdateServerPending}
+        disabled={isBusy || isUpdateServerPending || pageStatus === 'checking'}
         onBusyChange={handlePreviewBusyChange}
       />
       <UpdateServer
@@ -787,7 +865,8 @@ export const Update = ({ setIsLocked }: UpdateProps) => {
           versionCheckingRef.current = false;
           void checkForUpdates();
         }}
-        disabled={isBusy}
+        disabled={isBusy || pageStatus === 'checking'}
+        onServerChange={setServer}
         onBusyChange={handleUpdateServerBusyChange}
         onPendingChange={setIsUpdateServerPending}
       />
@@ -811,13 +890,7 @@ export const Update = ({ setIsLocked }: UpdateProps) => {
       </ButtonBase>
       <Divider className="opacity-50" />
 
-      <div className="flex min-h-[400px] flex-col justify-between">
-        {pageStatus === 'loading' && (
-          <div className="flex justify-center pt-24">
-            <Spin indicator={<LoadingOutlined spin />} size="large" />
-          </div>
-        )}
-
+      <div className="flex flex-col justify-between">
         {pageStatus === 'updating' && (
           <Updating
             status={updateStatus}
@@ -825,39 +898,6 @@ export const Update = ({ setIsLocked }: UpdateProps) => {
             fileSize={selectedFile ? formatUpdateFileSize(selectedFile.size) : undefined}
             uploadProgress={uploadProgress}
             onCancelUpload={abortUploadRef.current ? cancelUpload : undefined}
-          />
-        )}
-
-        {pageStatus === 'latest' && (
-          <Result
-            status="success"
-            icon={<SmileOutlined />}
-            title={currentVersion}
-            subTitle={t('settings.update.isLatest')}
-            extra={[
-              <Button key="confirm" disabled={isBusy} onClick={() => void checkForUpdates()}>
-                {t('settings.update.title')}
-              </Button>
-            ]}
-          />
-        )}
-
-        {pageStatus === 'outdated' && (
-          <Result
-            status="warning"
-            icon={<RocketOutlined />}
-            title={`${currentVersion} -> ${latestVersion}`}
-            subTitle={tipMsg}
-            extra={[
-              <Button
-                key="confirm"
-                type="primary"
-                disabled={isBusy || isUpdateServerPending}
-                onClick={() => void updateOnline()}
-              >
-                {t('settings.update.confirm')}
-              </Button>
-            ]}
           />
         )}
 
@@ -880,17 +920,11 @@ export const Update = ({ setIsLocked }: UpdateProps) => {
           />
         )}
 
-        {(pageStatus === 'query-failed' || pageStatus === 'failed') && (
+        {pageStatus === 'failed' && (
           <Result
             status="error"
-            title={t(
-              pageStatus === 'query-failed'
-                ? 'settings.update.queryFailed'
-                : 'settings.update.updateFailedTitle'
-            )}
-            subTitle={
-              terminalActionError || (pageStatus === 'query-failed' ? undefined : errMsg)
-            }
+            title={t('settings.update.updateFailedTitle')}
+            subTitle={terminalActionError || errMsg}
             extra={[
               <Button
                 key="retry"

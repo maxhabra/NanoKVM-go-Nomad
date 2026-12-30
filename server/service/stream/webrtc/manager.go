@@ -40,7 +40,7 @@ func (m *WebRTCManager) watchVideoMode(subscription *stream.VideoModeSubscriptio
 	}
 }
 
-func (m *WebRTCManager) AddClient(ws *websocket.Conn, client *Client) {
+func (m *WebRTCManager) AddClient(ws *websocket.Conn, client *Client, resume string) {
 	m.mutex.Lock()
 	m.clients[ws] = client
 	total := m.updateClientSnapshotLocked()
@@ -51,8 +51,9 @@ func (m *WebRTCManager) AddClient(ws *websocket.Conn, client *Client) {
 	}
 	m.mutex.Unlock()
 
-	stream.SetActiveVideoMode(common.STREAM_TYPE_H264_WEBRTC)
-	m.RequestKeyframe()
+	if stream.JoinVideoMode(common.STREAM_TYPE_H264_WEBRTC, resume) {
+		m.RequestKeyframe()
+	}
 
 	log.Debugf("added client %s, total clients: %d", ws.RemoteAddr(), total)
 }

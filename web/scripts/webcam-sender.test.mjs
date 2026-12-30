@@ -35,6 +35,8 @@ function share(t) {
   const sender = sendWebcam('ws://localhost/camera', source, (report) => reports.push(report));
   t.after(sender.stop);
   return {
+    socket,
+    stop: sender.stop,
     grant: (data) => socket.onmessage({ data }),
     frame: () => accept({ close() {} }, performance.now()),
     ended: () => closed,
@@ -74,4 +76,27 @@ test('an already-open USB camera with a stalled source exits startup with a usef
   }
   assert.ok(session.ended());
   assert.match(session.reports.at(-1).error, /No camera frames/);
+});
+
+test('only an interrupted webcam transport requests recovery, once', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const failure of ['close', 'error', 'timeout', 'invalid grant', 'manual stop']) {
+    const session = share(t);
+    session.grant('idle');
+    const close = () => session.socket.onclose({ reason: 'disconnected' });
+    if (failure === 'close') close();
+    if (failure === 'error') session.socket.onerror();
+    if (failure === 'timeout') t.mock.timers.tick(12000);
+    if (failure === 'invalid grant') session.grant('invalid');
+    if (failure === 'manual stop') session.stop();
+    assert.equal(session.ended(), true, failure);
+    close(); // a late socket event must not re-arm recovery
+    const errors = session.reports.filter((report) => report.error);
+    assert.equal(errors.length, failure === 'manual stop' ? 0 : 1, failure);
+    assert.equal(
+      errors[0]?.interrupted,
+      ['close', 'error', 'timeout'].includes(failure) ? true : undefined,
+      failure
+    );
+  }
 });

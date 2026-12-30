@@ -5,9 +5,129 @@ import (
 	"encoding/binary"
 	"errors"
 	"os"
+	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"NanoKVM-Server/service/hid"
 )
+
+func TestLastInputOnlyTracksSuccessfulUserWrites(t *testing.T) {
+	output := &transientRelativeOutput{}
+	router := New(output, nil)
+	now := time.Unix(100, 0)
+	router.now = func() time.Time { return now }
+	const session = 7 // Streamed viewer motion may be dropped under backpressure.
+	move := []byte{0, 12, 0, 0}
+	if err := router.RouteVirtualPointerSession(session, move); err != nil {
+		t.Fatal(err)
+	}
+	if !router.LastInput().Equal(now) {
+		t.Fatal("missing mouse input")
+	}
+	last := now
+	now = now.Add(time.Second)
+	output.timeouts = 1
+	if err := router.RouteVirtualPointerSession(session, move); err != nil || router.Status().BackpressureDropped != 1 {
+		t.Fatalf("expected a dropped motion, got %v", err)
+	}
+	if err := router.ReleaseInputSession(session, "done"); err != nil {
+		t.Fatal(err)
+	}
+	output.err = errors.New("write failed")
+	if err := router.RouteVirtualKeyboardSession(session, make([]byte, 8)); err == nil {
+		t.Fatal("expected keyboard write failure")
+	}
+	output.err = nil
+	if err := router.RouteIdlePointer(move, last); err != nil {
+		t.Fatal(err)
+	}
+	if len(router.Status().Sessions) != 0 {
+		t.Fatal("automatic movement took session ownership")
+	}
+	if !router.LastInput().Equal(last) {
+		t.Fatal("a drop, failure, cleanup or automatic nudge counted as user input")
+	}
+	if err := router.RouteLegacyKeyboardSession(1, []byte{0, 0, 4, 0, 0, 0, 0, 0}, 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	if !router.LastInput().Equal(now) {
+		t.Fatal("missing viewer keyboard input")
+	}
+	writes := len(output.writes)
+	if err := router.RouteIdlePointer(move, last); err == nil || len(output.writes) != writes {
+		t.Fatal("stale nudge reached the mouse after newer input")
+	}
+}
+
+func TestAutomaticNudgeRespectsHeldButtons(t *testing.T) {
+	for _, down := range [][]byte{{1, 0, 0, 0}, {1, 2, 0, 0, 0, 0, 0}} {
+		output := &fakeOutput{}
+		router := New(output, nil)
+		if err := router.RouteVirtualPointerSession(7, down); err != nil {
+			t.Fatal(err)
+		}
+		if err := router.RouteIdlePointer([]byte{0, 10, 10, 0}, router.LastInput()); err == nil || len(output.writes) != 1 {
+			t.Fatalf("nudge interrupted held report %v", down)
+		}
+	}
+}
+
+func TestIdlePointerRespectsDigitizerInput(t *testing.T) {
+	for _, kind := range []Kind{KindStylus, KindTouchscreen} {
+		output := &fakeOutput{}
+		router := New(output, nil)
+		now := time.Unix(100, 0)
+		router.now = func() time.Time { return now }
+		send := func(state byte) {
+			frame := append(makeHeader(SourceBrowserPointer, kind), stylusPayload(state, 100, 200, 0)...)
+			if kind == KindTouchscreen {
+				// The first contact has lifted. The second may still be down.
+				frame = append(makeHeader(SourceBrowserTouch, kind), 2)
+				frame = append(frame, touchContact(1, 0, 100, 200, 0)...)
+				frame = append(frame, touchContact(2, state, 300, 400, 0)...)
+			}
+			if err := router.RouteSession(7, frame); err != nil {
+				t.Fatal(err)
+			}
+		}
+		move := []byte{0, 10, 10, 0}
+		send(3)
+		down := now
+		now = now.Add(2 * time.Minute)
+		if !router.LastInput().Equal(down) || router.RouteIdlePointer(move, down) == nil || len(output.writes) != 1 {
+			t.Fatalf("kind %v: held contact did not inhibit movement", kind)
+		}
+		send(2) // In range, tip up.
+		if !router.LastInput().Equal(now) || router.RouteIdlePointer(move, down) == nil {
+			t.Fatalf("kind %v: lift did not reset idle time", kind)
+		}
+		if err := router.RouteIdlePointer(move, now); err != nil {
+			t.Fatalf("kind %v: still blocked after lift: %v", kind, err)
+		}
+	}
+}
+
+func TestAbsoluteWheelTimeoutIsNotReplayed(t *testing.T) {
+	output := &fakeOutput{err: os.ErrDeadlineExceeded}
+	router := New(output, nil)
+	err := router.RouteVirtualPointerSession(hid.InternalInputSessionAI, []byte{absoluteReportIDMouse, 0, 12, 0, 34, 0, 1})
+	if !errors.Is(err, os.ErrDeadlineExceeded) || len(output.writes) != 1 || !router.LastInput().IsZero() {
+		t.Fatalf("wheel timeout: writes=%v err=%v", output.writes, err)
+	}
+}
+
+func TestOneShotMotionCannotRecoverAsAnEmptyReport(t *testing.T) {
+	for _, session := range []uint64{hid.InternalInputSessionAI, hid.InternalInputSessionJiggler} {
+		output := &transientRelativeOutput{timeouts: 1}
+		router := New(output, nil)
+		err := router.RouteVirtualPointerSession(session, []byte{0, 10, 10, 0})
+		if !errors.Is(err, os.ErrDeadlineExceeded) || !router.LastInput().IsZero() || len(output.writes) != 0 {
+			t.Errorf("session %d: timeout became a successful write: %v, err=%v", session, output.writes, err)
+		}
+	}
+}
 
 type fakeOutput struct {
 	route  string
@@ -1166,4 +1286,92 @@ func putInt16(target []byte, value int16) {
 
 func pointerReleaseFrame(routes uint8) []byte {
 	return append(makeHeader(SourceBrowserPointer, KindPointerRelease), routes)
+}
+
+func TestInputDiagnosticsRoutes(t *testing.T) {
+	router := New(&fakeOutput{}, nil)
+	for _, tc := range []struct {
+		mode   hid.PointerMode
+		routes string
+	}{
+		{hid.PointerModeAbsolute, "hidg1/relative-pointer hidg2/absolute-pointer"},
+		{hid.PointerModeDigitizerStylus, "hidg1/relative-pointer hidg2/stylus"},
+		{hid.PointerModeTouchScreen, "hidg1/relative-pointer hidg2/touchscreen"},
+		{hid.PointerModeSingleAbsolute, "hidg2/absolute-pointer"},
+		{hid.PointerModeSingleRelative, "hidg1/relative-pointer"},
+		{hid.PointerModeSingleTouch, "hidg2/touchscreen"},
+		{hid.PointerModeSingleStylus, "hidg2/stylus"},
+		{hid.PointerModeUnknown, ""},
+	} {
+		for _, status := range []hid.PointerModeStatus{{Mode: tc.mode}, {Mode: tc.mode, Switching: true}, {Mode: tc.mode, Degraded: true}} {
+			want := "hidg0/keyboard"
+			if !status.Switching && !status.Degraded && tc.routes != "" {
+				want += " " + tc.routes
+			}
+			if d := router.InputDiagnostics(status); strings.Join(d.ActiveRoutes, " ") != want || d.Quiescing {
+				t.Fatalf("%+v: %+v", status, d)
+			}
+		}
+	}
+	if _, err := router.BeginInputQuiesce("test"); err != nil {
+		t.Fatal(err)
+	}
+	if d := router.InputDiagnostics(hid.PointerModeStatus{Mode: hid.PointerModeAbsolute}); !d.Quiescing || len(d.ActiveRoutes) != 0 {
+		t.Fatal(d)
+	}
+}
+
+func TestInputDiagnosticsConcurrentDispatch(t *testing.T) {
+	output := &transientRelativeOutput{}
+	router := New(output, nil)
+	status := hid.PointerModeStatus{Mode: hid.PointerModeAbsolute}
+	output.err = errors.New("private error with /path and raw report")
+	if router.RouteVirtualKeyboardSession(hid.InternalInputSessionAI, make([]byte, 8)) == nil {
+		t.Fatal("missing dispatch failure")
+	}
+	output.err = nil
+	if router.Route([]byte{ProtocolVersion}) == nil {
+		t.Fatal("missing decode rejection")
+	}
+	move := []byte{0, 12, 0, 0}
+	if err := router.RouteLegacyPointerSession(1, move, 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	output.timeouts = 1
+	if err := router.RouteLegacyPointerSession(1, move, 2, 0); err != nil {
+		t.Fatal(err)
+	}
+	want := DeviceCounters{Rejected: 2, DecodeRejected: 1, DispatchFailed: 1, BackpressureDropped: 1}
+	var group sync.WaitGroup
+	group.Go(func() {
+		for i := range 200 {
+			if err := router.RouteLegacyPointerSession(1, move, uint32(i+3), 0); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	group.Go(func() {
+		for range 200 {
+			if err := router.RouteVirtualKeyboardSession(hid.InternalInputSessionAI, make([]byte, 8)); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	for range 200 {
+		if d := router.InputDiagnostics(status); d.DeviceWideCounters != want || d.LastDispatchError != "keyboard-state: dispatch failed" {
+			t.Errorf("bad diagnostics: %+v", d)
+			break
+		}
+	}
+	group.Wait()
+	if s := router.Status(); s.Dispatched != 401 || s.LastError == "" || s.LastError == router.InputDiagnostics(status).LastDispatchError {
+		t.Fatal(s)
+	}
+	output.err = os.ErrNotExist
+	if router.ReleaseSession(1, "secret-sample") == nil {
+		t.Fatal("expected failed release")
+	}
+	if d := router.InputDiagnostics(status); d.LastDispatchError != "relative-pointer release: endpoint unavailable" || d.DeviceWideCounters.DispatchFailed != 2 {
+		t.Fatal(d)
+	}
 }

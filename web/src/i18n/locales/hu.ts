@@ -276,6 +276,7 @@ const hu = {
       inconsistentVideoMode: 'Lejátszás szünetel. Egy másik videó mód lejátszása folyik.',
       bandwidthWarning:
         'A hálózati sávszélesség elégtelen lehet a jelenlegi videóbeállításokhoz. Próbálja csökkenteni a bitrátát vagy a képkockasebességet.',
+      reconnecting: 'Újracsatlakozás…',
       webrtcConnectionFailed:
         'Nem sikerült létrehozni a WebRTC-kapcsolatot. Váltson Direct videómódra.',
       webrtcUnavailable: {
@@ -332,6 +333,8 @@ const hu = {
       layouts: 'Billentyűzetek',
       currentKeyboard: 'Jelenlegi billentyűzet',
       virtual: 'Virtuális billentyűzet megjelenítése',
+      additionalCompatibility: 'Kibővített kompatibilitás',
+      punctuationReplaced: 'Kompatibilitás miatt lecserélt karakterek száma ({{total}})',
       canadianMultilingual: 'Kanadai többnyelvű szabványos',
       layoutError: 'A céleszköz billentyűzetkiosztása nem érhető el.',
       swapCommandCtrl: 'Cmd és Ctrl felcserélése',
@@ -941,6 +944,7 @@ const hu = {
         webcamUsbDisplay: 'A webkamera bekapcsolása előtt kapcsolja ki az USB-kijelző módot.',
         webcamEndpoints: 'A webkamerához két szabad USB IN végpont szükséges.',
         mouseJiggler: {
+          remaining: 'van hátra',
           noMouse: 'Az egérmozgató ebben az elrendezésben nem működik. Válasszon egérmódot, vagy kapcsolja ki az egyvégpontos módot.',
           title: 'Egér mozgató',
           description: 'A távoli gazdagép alvó állapotának megakadályozása',
