@@ -813,10 +813,42 @@ for (const codec of ['h264', 'h265']) {
       assert.equal(values.get(atoms.videoReconnectingAtom), true);
       worker.draw(2);
       assert.equal(values.get(atoms.videoReconnectingAtom), false);
+      const noImage = { event: 'video-status', data: String(types.VideoStatus.NoImage) };
+      const normal = { event: 'video-status', data: String(types.VideoStatus.Normal) };
+      // The worker only announces the first frame once per connection.
+      s.sockets[1].receive(noImage);
+      s.sockets[1].receive(normal);
+      assert.equal(values.get(atoms.videoReconnectingAtom), false);
       s.sockets[1].close();
       s.advance(2000);
-      s.sockets[2].open();
-      s.sockets[2].receive({ event: 'video-status', data: String(types.VideoStatus.NoImage) });
+      const sleeping = s.sockets[2];
+      sleeping.open();
+      sleeping.receive(noImage);
+      assert.equal(values.get(atoms.videoReconnectingAtom), false);
+      // Keep heartbeats healthy throughout sleep and a stalled wake.
+      const tick = () => {
+        sleeping.onmessage({ data: 'heartbeat' });
+        s.advance(10000);
+      };
+      tick();
+      tick();
+      assert.equal(sleeping.readyState, s.Socket.OPEN);
+      sleeping.receive(normal);
+      assert.equal(values.get(atoms.videoReconnectingAtom), true);
+      tick();
+      assert.equal(sleeping.readyState, s.Socket.OPEN);
+      sleeping.receive(normal); // Repeated status must not extend the deadline.
+      tick();
+      s.advance(1000);
+      assert.equal(s.sockets.length, 4);
+      const retry = s.sockets[3];
+      assert.equal(retry.resume, '1');
+      retry.open();
+      retry.receive(noImage);
+      retry.receive(normal);
+      worker.draw(3);
+      assert.equal(values.get(atoms.videoReconnectingAtom), true);
+      worker.draw(4);
       assert.equal(values.get(atoms.videoReconnectingAtom), false);
       cleanup();
       assert.equal(s.timers.size, 0);

@@ -89,7 +89,12 @@ export const Direct = ({ codec }: { codec: 'h264' | 'h265' }) => {
         const ws = codec === 'h264' ? api.directH264(resume) : api.directH265(resume);
         ws.binaryType = 'arraybuffer';
         worker.postMessage({ type: 'begin', generation: ++generation });
-        drawn = attempt.ready;
+        let hasFrame = false;
+        let expectsVideo = true;
+        drawn = () => {
+          hasFrame = true;
+          attempt.ready();
+        };
         attempt.signal.addEventListener('abort', () => {
           drawn = undefined;
           worker.postMessage({ type: 'close' });
@@ -106,9 +111,11 @@ export const Direct = ({ codec }: { codec: 'h264' | 'h265' }) => {
             if (!update) return;
             paused = update.status === VideoStatus.InconsistentVideoMode;
             setVideoStatus(update.status);
-            // Sleeping HDMI needs input to wake. Normal status alone can be
-            // cached and must never re-enable control over a stale canvas.
+            // Allow wake input while HDMI sleeps. On wake, wait for this
+            // connection's first frame without restarting the timer on repeats.
             if (!update.isPlaying) attempt.ready();
+            else if (!expectsVideo && !hasFrame) attempt.waitForVideo();
+            expectsVideo = update.isPlaying;
           } else if (data instanceof ArrayBuffer) {
             worker.postMessage({ type: 'ws_message', data }, [data]);
           }
