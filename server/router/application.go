@@ -12,6 +12,7 @@ func applicationRouter(r *gin.Engine) {
 	service := application.NewService(tailscale.DefaultService())
 	api := r.Group("/api").Use(middleware.CheckToken())
 
+	api.GET("/application/nomad", service.GetNomadRelease)
 	api.GET("/application/version", service.GetVersion)            // get application version
 	api.POST("/application/update", service.Update)                // update application
 	api.POST("/application/update/offline", service.UpdateOffline) // upload an offline update

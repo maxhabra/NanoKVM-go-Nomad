@@ -318,7 +318,7 @@ type getVersionResponse struct {
 
 func TestGetVersionReturnsLatestVersion(t *testing.T) {
 	setupGetVersionTest(t, "1.2.3", func() (*Latest, error) {
-		return &Latest{Version: "v1.2.4"}, nil
+		return &Latest{Version: "v1.2.4", Firmware: json.RawMessage(`"v1.0.10"`)}, nil
 	})
 
 	rsp := getVersion(t)
@@ -328,7 +328,7 @@ func TestGetVersionReturnsLatestVersion(t *testing.T) {
 	if rsp.Data == nil {
 		t.Fatal("response data is nil")
 	}
-	if rsp.Data.Current != "1.2.3" || rsp.Data.Latest != "1.2.4" {
+	if rsp.Data.Current != "1.2.3" || rsp.Data.Latest != "1.2.4" || rsp.Data.Firmware != "v1.0.10" {
 		t.Fatalf("unexpected version data: %#v", rsp.Data)
 	}
 }

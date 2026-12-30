@@ -14,3 +14,11 @@ export function isNewerVersion(latest: string, current: string) {
 
   return semver.gt(normalizedLatest, normalizedCurrent);
 }
+
+export type NomadRelease = { version: string; build: number; firmware?: string };
+
+export function isNewerNomad(latest: NomadRelease, installed: NomadRelease) {
+  return latest.version === installed.version
+    ? latest.build > installed.build
+    : isNewerVersion(latest.version, installed.version);
+}

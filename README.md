@@ -14,6 +14,7 @@ This repository contains the source and offline builds for the **Go+ running fir
 - **Target keyboard layouts.** Choose from 11 layouts for dashboard Paste and MCP text entry, including Canadian French, Canadian Multilingual Standard and Microsoft Pinyin.
 - **[Additional Compatability](#additional-compatability).** Web Paste and MCP can substitute common punctuation and spaces that the selected keyboard layout cannot type. This setting is on by default for all 11 layouts.
 - **USB endpoint management.** See how many of the Go+’s seven USB IN endpoints are available. The mouse uses one endpoint by default.
+- **[Nomad update notifications](#install-a-nomad-build).** A blue dot on Settings alerts you to new releases. **Check for Updates** shows which source has an update and links to the latest stable Nomad build on GitHub.
 
 ## Improvements
 
@@ -249,6 +250,13 @@ In single-endpoint mode the Go+ exposes only the selected pointer. Switching lay
 Under **Settings → Device → Advanced**, the composite USB device and audio function default to **Logitech P710e**, storage uses Logitech drive names, and **USB Webcam Name** defaults to **Anker Powerconf C200**. Saved overrides take precedence. The webcam name takes effect the next time Webcam is enabled or the Go+ restarts. **USB Configuration Name** is optional.
 
 ### Install a Nomad build
+
+**Settings → Check for Updates** shows the installed firmware, Sipeed base version and Nomad build. Each source has its own **Update available** label and lists compatible firmware when known.
+
+- **Official Sipeed** checks the configured update server and respects **Preview Updates**. If you use a custom server, the row is labeled **Custom Update Server**. Installing an official update may replace Nomad and remove its features. The dashboard asks you to confirm before installation.
+- **Nomad** checks the latest stable GitHub release. It compares the base version first, then the build number when the base versions match. The device caches successful checks for five minutes. Checking never downloads an update package.
+
+If a source shows **Unavailable**, you can still check the other result and use **Offline update**. To install Nomad manually, follow these steps.
 
 1. Check the Go+ firmware requirement in the release notes and download the matching offline update. Leave the `.tar.gz` compressed. [Latest Nomad release](https://github.com/maxhabra/NanoKVM-go-Nomad/releases/latest)
 2. Open **Settings → Check for Updates → Offline update** and upload the bundle. For an unsigned bundle, temporarily turn off **Update signature verification**.

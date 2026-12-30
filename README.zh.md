@@ -14,6 +14,7 @@ Nomad 是 Sipeed NanoKVM-Go 的一个分支，面向外出时仍需使用固定�
 - **目标键盘布局。** 控制台的粘贴功能与 MCP 文本输入支持 11 种布局，包括加拿大法语、加拿大多语言标准和微软拼音。
 - **[增强兼容性](#增强兼容性)。** 控制台粘贴和 MCP 可替换当前键盘布局无法输入的常见标点和空格。全部 11 种布局均默认启用此功能。
 - **USB 端点管理。** 可以查看 Go+ 的七个 USB IN 端点还有几个可用。鼠标默认使用一个端点。
+- **[Nomad 更新通知](#安装-nomad)。** 有新版本时，设置图标上会出现蓝点。**检查更新**页面会标明哪个来源有更新，并提供 GitHub 上最新 Nomad 稳定版的链接。
 
 ## 改进
 
@@ -248,6 +249,13 @@ Sipeed 提供了可选的 MCP 服务，用于截屏和发送输入。在 **Setti
 在 **Settings → Device → Advanced** 中，复合 USB 设备和音频功能默认使用 **Logitech P710e**，存储设备使用 Logitech 驱动器名称，**USB Webcam Name** 默认为 **Anker Powerconf C200**。已保存的自定义值优先。下次启用 Webcam 或重启 Go+ 时，新的摄像头名称生效。**USB Configuration Name** 为可选项。
 
 ### 安装 Nomad
+
+**设置 → 检查更新** 显示已安装的固件版本、Sipeed 基础版本和 Nomad 构建版本。两个来源分别显示“有可用更新”标签，并在已知时列出兼容的固件版本。
+
+- **Sipeed 官方**使用已配置的更新服务器，并遵循预览版更新设置。如果启用了自定义更新服务器，该行会显示相应的名称。安装官方更新可能会覆盖 Nomad 并移除其功能，控制台会在安装前请你确认。
+- **Nomad** 检查 GitHub 上的最新稳定版。系统先比较基础版本，基础版本相同时再比较构建编号。设备会将成功获取的结果缓存五分钟。检查更新时不会下载更新包。
+
+如果一个来源暂时不可用，仍可查看另一个来源的结果并使用离线更新。请按照以下步骤手动更新 Nomad。
 
 1. 查看发布说明中的 Go+ 固件要求，下载匹配的离线更新包。保留压缩的 `.tar.gz` 文件。[最新 Nomad 版本](https://github.com/maxhabra/NanoKVM-go-Nomad/releases/latest)
 2. 在 **Settings → Check for Updates → Offline update** 中上传更新包。若使用未签名的包，请暂时关闭 **Update signature verification**。

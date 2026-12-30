@@ -7,6 +7,7 @@ import (
 )
 
 type Service struct {
+	nomad               nomadReleaseCache
 	regionStore         applicationRegionStore
 	restartKVMComm      func() error
 	regionCoordinator   RegionChangeCoordinator
